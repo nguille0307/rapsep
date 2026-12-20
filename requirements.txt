@@ -1,0 +1,11 @@
+# Versions tested on Windows 11, Python 3.12, CPU only.
+onnxruntime==1.32.0
+numpy==2.5.5
+torch==2.15.0          # CPU build: pip install torch --index-url https://download.pytorch.org/whl/cpu
+librosa==1.0.1
+scikit-learn==1.9.1    # the cleanup detector is a pickled scikit-learn MLP
+soundfile==0.14.0
+av==19.0.2
+yt-dlp==2026.12.06
+textual==8.2.8
+rich==15.0.0

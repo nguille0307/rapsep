@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rapsep · how it works</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600&family=Silkscreen&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff1e8,#120e1c);--ink:light-dark(#1d2b53,#fff1e8);--mut:light-dark(#5f574f,#c2c3c7);--pan:light-dark(#ffe3d1,#221a33);--acc:#ff004d;--sup:#29adff;--line:light-dark(#1d2b53,#83769c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Pixelify Sans",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{padding:28px 0 12px}
+h1{font:400 clamp(30px,5vw,50px)/1.05 Silkscreen,monospace;margin:0 0 10px}
+h2{font:400 26px/1.1 Silkscreen,monospace;margin:0 0 10px}
+h3{font:400 22px/1.1 Silkscreen,monospace;margin:36px 0 12px}
+header p{max-width:70ch;margin:0;color:var(--mut)}
+.stage{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:900px){.stage{grid-template-columns:minmax(0,1fr)}}
+canvas{display:block;width:100%;aspect-ratio:16/9;image-rendering:pixelated;background:#000;border:4px solid var(--line)}
+.ctl{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+button{font:400 15px Silkscreen,monospace;min-height:44px;padding:0 14px;border:3px solid var(--line);background:var(--pan);color:var(--ink);cursor:pointer}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+aside{background:var(--pan);border:4px solid var(--line);padding:18px}
+.num{font:400 14px Silkscreen,monospace;color:var(--mut)}
+.tag{display:inline-block;font:400 13px Silkscreen,monospace;padding:4px 8px;margin:4px 0 10px;border:2px solid currentColor}
+.ok{color:light-dark(#008751,#00e436)}.wait{color:var(--acc)}.fix{color:light-dark(#ab5236,#ffa300)}
+aside ul{padding-left:18px;margin:10px 0 0}aside li{margin:3px 0}
+.steps{display:flex;gap:6px;flex-wrap:wrap;margin:16px 0 0}
+.steps button{font-size:13px;padding:0 10px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:16px}
+th,td{text-align:left;padding:8px 10px;border-bottom:2px solid var(--line);vertical-align:top}
+th{font:400 14px Silkscreen,monospace}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px}
+.card{border:4px solid var(--line);padding:14px 16px;background:var(--pan)}
+.card b{font:400 15px Silkscreen,monospace;display:block;margin-bottom:6px}
+footer{margin:40px 0 30px;color:var(--mut);font-size:15px}
+</style>
+</head>
+<body>
+<header class="wrap">
+<h1>From song to instrumental</h1>
+<p>How rapsep takes the vocals out of a rap song on your CPU, step by step. Everything shown here is in the app.</p>
+</header>
+
+<main class="wrap">
+<div class="stage">
+ <figure style="margin:0">
+  <canvas id="c" aria-label="Pixel-art animation of the audio path through rapsep"></canvas>
+  <div class="ctl">
+   <button id="prev" aria-label="Previous scene">◀</button>
+   <button id="play" aria-label="Pause or resume">Pause</button>
+   <button id="next" aria-label="Next scene">▶</button>
+  </div>
+ </figure>
+ <aside aria-live="polite">
+  <div class="num" id="cn">1 / 10</div>
+  <h2 id="ct">Input</h2>
+  <span class="tag ok" id="cs">in the app</span>
+  <p id="cx" style="margin:0"></p>
+  <ul id="cl"></ul>
+ </aside>
+</div>
+<nav class="steps" id="steps" aria-label="Scenes"></nav>
+
+<h3>What is in the app</h3>
+<div class="scroll"><table>
+<thead><tr><th>piece</th><th>what it does</th></tr></thead>
+<tbody>
+<tr><td>Input</td><td>YouTube link (yt-dlp) or a local file (PyAV). Links: m4a and Opus downloaded, aligned and averaged</td></tr>
+<tr><td>Chunks</td><td>8 s with a 1 s crossfade; Normal hop 7 s, Max hop 4 s; chunks that fall fully in the padding are skipped</td></tr>
+<tr><td>Engine</td><td>ONNX Runtime, int8, CPU only; fused attention, q/k/v without Split, arena without memory pattern</td></tr>
+<tr><td>Model s5</td><td>Mel-Band RoFormer fine-tuned on rap, two heads: instrumental = x − vocals + correction</td></tr>
+<tr><td>Cleanup</td><td>small detector that attenuates leaked vocals: Strong (default), Light, Off</td></tr>
+<tr><td>Command line</td><td><code>rapsep</code> prompt, one-shot <code>rapsep &lt;link&gt; -s</code>, or <code>rapsep tui</code>; the model is released when the queue is empty</td></tr>
+</tbody></table></div>
+
+<h3>And convolutions?</h3>
+<div class="cols">
+ <div class="card"><b>There are none</b>The Mel-Band RoFormer is only linear and attention layers: not a single convolution.</div>
+ <div class="card"><b>The STFT is the filter</b>Its sliding Hann window is a filter bank, but a fixed one: it is not trained. It is the only convolution-shaped thing in the whole chain.</div>
+ <div class="card"><b>Attention sees everything</b>A convolution looks at its neighbours and its reach grows layer by layer. Attention sees the whole 8 s or all 60 bands from the first layer, and RoPE tells it where each token is.</div>
+</div>
+
+<h3>Numbers per 8 s chunk</h3>
+<div class="scroll"><table>
+<thead><tr><th>stage</th><th>shape</th></tr></thead>
+<tbody>
+<tr><td>audio</td><td>2 channels × 352 800 samples (44.1 kHz)</td></tr>
+<tr><td>STFT 2048 / 441</td><td>1025 bins × 801 frames × 2 channels × (real, imaginary)</td></tr>
+<tr><td>tokens after BandSplit</td><td>801 frames × 60 bands × 384</td></tr>
+<tr><td>transformers</td><td>6 layers × (time + frequency), 8 heads × 64, FF 384 → 1536 → 384</td></tr>
+<tr><td>output</td><td>2 complex masks: vocals and correction</td></tr>
+<tr><td>weights · speed</td><td>421 MB int8 · 0.93× the song length (Normal), 1.54× (Max), + 0.12× cleanup, on a Ryzen AI 5 340</td></tr>
+</tbody></table></div>
+<footer>Measured on a Ryzen AI 5 340 (6 cores, 11 threads), 6 minutes of audio. Details in docs/.</footer>
+</main>
+
+<script>
+{
+const S=[
+ {t:"Input",s:["ok","in the app"],x:"Paste a YouTube link or pick a file. For links, yt-dlp downloads two versions of the same audio: m4a (AAC) and Opus. PyAV decodes both to 44.1 kHz stereo; they are aligned by cross-correlation and averaged. Each codec breaks the sound differently, so the average cancels part of the errors. The downloads are deleted at the end.",l:["m4a: format 140, AAC 128k","Opus: format 251","FFT alignment, ±1 s"]},
+ {t:"Chunks",s:["ok","in the app"],x:"The song is cut into 8 s chunks. Each chunk goes through the model on its own, and they are glued back with a 1 s crossfade. Chunks that fall fully in the padding are not computed.",l:["Normal: hop 7 s (≈ 1 pass per moment)","Max: hop 4 s (2 even passes)","8 s = 352 800 samples"]},
+ {t:"STFT",s:["fix","fixed: not trained"],x:"The STFT turns each chunk into a spectrogram: a 2048-sample Hann window that moves 441 samples (10 ms) at a time. It is a fixed filter bank and the only convolution-shaped thing in the chain.",l:["1025 bins × 801 frames","per channel, complex numbers","ONNX input: (1, 2050, 801, 2)"]},
+ {t:"BandSplit",s:["ok","model s5"],x:"The spectrogram is grouped into 60 overlapping mel bands, finer in the lows and mids, where the voice lives. Each band goes through RMSNorm and a linear layer and becomes a token of 384 numbers.",l:["60 overlapping mel bands","RMSNorm + Linear → 384","grid: 801 × 60 tokens"]},
+ {t:"RoFormer ×6",s:["ok","model s5"],x:"The heart of the model: 6 layers, each with two transformers. First each band looks at its 801 frames (attention in time); then each frame looks at its 60 bands (attention in frequency). RoPE rotates the queries so the model knows where each token is. Runs in int8 on the CPU.",l:["8 heads × 64, FF 384 → 1536 → 384","no convolutions: linear + attention","almost all the CPU cost is here"]},
+ {t:"Two heads",s:["ok","model s5"],x:"Two mask estimators read the grid. The vocal head says, bin by bin, how much of each one is voice. The correction head, new in s5, learns the small adjustment the instrumental needs on top of removing the vocals.",l:["MLP 384 → 1536 → 1536, Tanh, GLU","complex mask per bin","correction ≈ −44 dB"]},
+ {t:"Instrumental",s:["ok","in the app"],x:"The vocal mask multiplies the spectrum and the iSTFT turns it back into audio. The chunks are summed with their crossfade. The instrumental is the mix, minus the vocals, plus the correction.",l:["I0 = x − vocals + correction","iSTFT 2048 / 441","crossfaded sum, 1 s"]},
+ {t:"Cleanup",s:["ok","in the app: Cleanup = Strong"],x:"A small detector looks at each cell of 512 mel bands and estimates whether voice leaked there. It uses 23 features per cell: levels of the instrumental, the vocals and the mix, the harmonic comb of the voice, the band and its context. Where p(excess) is above 0.1 it attenuates up to 18 dB, unless the cell looks like a deficit (veto).",l:["MLP 64×32, 3 classes","18 dB × (p − 0.1) / 0.9","veto if p(deficit) ≥ 0.3","amount: Strong / Light / Off"]},
+ {t:"Output",s:["ok","in the app"],x:"Two float32 WAVs are saved in Downloads\\rapsep: the instrumental and the vocals. On a Ryzen AI 5 340 with model s5, separation takes about 0.93× the song length in Normal and 1.54× in Max; cleanup adds 0.12×.",l:["44.1 kHz stereo, float32","no peak clipping","CPU, 11 threads, int8"]},
+ {t:"Command line",s:["ok","in the app"],x:"Type rapsep in any terminal. Paste a link or a path with options (-s Strong, -l Light, -o Off, -m Max). One progress line, then the paths of the two WAVs. When nothing is left in the queue the model is released and RAM goes back from 5.4 GB to about 1.3 GB. rapsep tui opens the full-screen app.",l:["rapsep <link> -m -s: once, then exit","h help · q quit · -st status","same engine as the full-screen app"]}
+];
+const N=S.length,DUR=8000;
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const W=320,H=180,K=3;cv.width=W*K;cv.height=H*K;ctx.imageSmoothingEnabled=false;
+const C={bk:'#000000',nv:'#1d2b53',pu:'#7e2553',dg:'#008751',br:'#ab5236',dk:'#5f574f',lg:'#c2c3c7',wh:'#fff1e8',re:'#ff004d',or:'#ffa300',ye:'#ffec27',gr:'#00e436',bl:'#29adff',la:'#83769c',pk:'#ff77a8',pe:'#ffccaa'};
+const cl=v=>v<0?0:v>1?1:v, sg=(t,a,b)=>cl((t-a)/(b-a)), ez=v=>v*v*(3-2*v), lp=(a,b,u)=>a+(b-a)*u;
+function R(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(Math.round(x)*K,Math.round(y)*K,Math.max(1,Math.round(w))*K,Math.max(1,Math.round(h))*K)}
+function T(s,x,y,c,al,sz){ctx.fillStyle=c||C.wh;ctx.textAlign=al||'left';ctx.textBaseline='top';ctx.font=((sz||8)*K)+'px Silkscreen, monospace';ctx.fillText(s,Math.round(x)*K,Math.round(y)*K)}
+function frame(x,y,w,h,c){R(x,y,w,1,c);R(x,y+h-1,w,1,c);R(x,y,1,h,c);R(x+w-1,y,1,h,c)}
+function box(x,y,w,h,c,f){R(x,y,w,h,c);R(x+1,y+1,w-2,h-2,f||C.bk)}
+function ln(x0,y0,x1,y1,c,st){const n=Math.max(Math.abs(x1-x0),Math.abs(y1-y0))|0;st=st||1;for(let i=0;i<=n;i+=st){const u=n?i/n:0;R(x0+(x1-x0)*u,y0+(y1-y0)*u,1,1,c)}}
+function circ(cx,cy,r,c){for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++)if(x*x+y*y<=r*r+r)R(cx+x,cy+y,1,1,c)}
+function hs(i,j){let h=(Math.imul(i|0,374761393)+Math.imul(j|0,668265263))|0;h=Math.imul(h^(h>>>13),1274126177);return((h^(h>>>16))>>>0)/4294967296}
+const von=t=>Math.sin(t*46)>-.2&&Math.sin(t*7.3)>-.6;
+function sp(t,f){
+ let b=0,v=0;const k=(t*12)%1;
+ if(f<.14&&k<.2)b=Math.max(b,(1-k/.2)*(1-f*4));
+ const hh=(t*24)%1;if(f>.62&&hh<.12)b=Math.max(b,.25+.5*hs(t*997,f*97));
+ if(f<.05)b=Math.max(b,.45);
+ if(von(t)){const f0=.045+.012*Math.sin(t*15);for(let h=1;h<11;h++){if(Math.abs(f-h*f0)<.007)v=Math.max(v,.95-h*.06)}}
+ return [b,v];
+}
+const PV=[C.pu,C.pk,C.pe],PB=[C.nv,C.bl,C.lg],PL=[C.dk,C.la,C.lg];
+const col=(val,p)=>val<.12?null:val<.4?p[0]:val<.7?p[1]:p[2];
+function spec(x,y,w,h,o){
+ o=o||{};const cw=o.cw||2,cols=w/cw|0,rows=h/cw|0;
+ for(let i=0;i<cols;i++){if(o.upto!==undefined&&i/cols>o.upto)break;
+  for(let j=0;j<rows;j++){const t=i/cols,f=1-(j+.5)/rows;let [b,v]=sp(t,f);
+   if(o.mode)[b,v]=o.mode(b,v,i,j,t,f);
+   const c=o.pal?col(Math.max(b,v),o.pal):(v>b?col(v,PV):col(b,PB));if(c)R(x+i*cw,y+j*cw,cw,cw,c)}}
+}
+function env(t,k){const kb=Math.exp(-((t*12)%1)*5),vv=von(t)?.75:.04;
+ return k==='voz'?vv:k==='inst'?.15+.85*kb:k==='corr'?.08:Math.min(1,.15+.85*Math.max(kb,vv))}
+function wave(x,y,w,a,c,k,upto){for(let i=0;i<w;i++){const t=i/w;if(upto!==undefined&&t>upto)break;const e=env(t,k)*(.45+.55*hs(i,k.length*31));const h=Math.max(0,a*e);R(x+i,y-h,1,h*2+1,c)}}
+function bg(){R(0,0,W,H,C.bk);for(let x=4;x<W;x+=16)for(let y=20;y<H-10;y+=16)R(x,y,1,1,C.nv)}
+function arc(a,b,base,h,c,vert){const n=Math.abs(b-a)|0;for(let i=0;i<=n;i+=2){const u=n?i/n:0,o=Math.sin(Math.PI*u)*h,q=a+(b-a)*u;if(vert)R(base+o,q,1,1,c);else R(q,base-o,1,1,c)}}
+function arrow(x0,y,x1,c){ln(x0,y,x1,y,c,2);R(x1-2,y-2,1,5,c);R(x1-1,y-1,1,3,c)}
+function tag(s,x,y,c){const w=s.length*6+6;if(x==='r')x=W-w-4;R(x,y,w,11,c);T(s,x+3,y+2,C.bk)}
+
+const scenes=[
+// 1 entrada
+t=>{bg();
+ box(14,52,44,30,C.re,C.re);R(30,60,2,14,C.wh);R(32,61,2,12,C.wh);R(34,62,2,10,C.wh);R(36,64,2,6,C.wh);R(38,66,2,2,C.wh);
+ T('link',36,86,C.wh,'center');
+ box(16,118,40,28,C.lg,C.dk);R(22,122,28,8,C.lg);R(26,136,20,8,C.nv);T('file',36,150,C.lg,'center');
+ const u=ez(sg(t,0,.35));
+ ln(58,66,140,42,C.dk,3);ln(58,66,140,96,C.dk,3);
+ if(t<.4){R(lp(58,132,u),lp(62,38,u),10,8,C.bl);R(lp(58,132,u),lp(62,92,u),10,8,C.gr)}
+ T('m4a · AAC',96,30,C.bl,'center');T('Opus',96,104,C.gr,'center');
+ if(t>.3){const m=ez(sg(t,.55,.82)),off=(1-sg(t,.42,.66))*14;
+  const ya=lp(46,78,m),yb=lp(100,78,m);
+  if(t<.85){wave(150,ya,150,10,C.bl,'mix');wave(150+off,yb,150-off,10,C.gr,'mix')}
+  if(t>.42&&t<.72)tag('align (FFT)',190,60,C.ye);
+  if(t>.8)wave(150,78,150,13,C.wh,'mix');
+  if(t>.82)tag('(m4a + Opus) / 2',178,104,C.ye)}
+ T('PyAV → 44.1 kHz stereo',150,140,C.lg);
+ ln(56,132,148,82,C.dk,4);
+},
+// 2 troceo
+t=>{bg();const x0=40,x1=280,ps=(x1-x0)/40;
+ for(let x=10;x<x0;x+=3)R(x,58,1,40,C.dk);for(let x=x1;x<310;x+=3)R(x,58,1,40,C.dk);
+ T('padding',25,104,C.dk,'center');T('padding',295,104,C.dk,'center');
+ wave(x0,78,x1-x0,16,C.wh,'mix');
+ const n=Math.min(5,Math.floor(t*6.5)+1);
+ for(let k=0;k<n;k++){const a=x0-ps+k*7*ps,w=8*ps,c=k===n-1?C.ye:C.or;
+  frame(a,52,w,52,c);for(let q=0;q<ps;q++){R(a+q,52+52*(1-q/ps)-1,1,1,c);R(a+w-1-q,52+52*(1-q/ps)-1,1,1,c)}
+  if(k===n-1){T('8 s',a+w/2,42,C.ye,'center')}}
+ T('1 s crossfade at each edge',160,118,C.or,'center');
+ T('Normal: hop 7 s   ·   Max: hop 4 s',160,132,C.wh,'center');
+ if(t>.75){box(250,20,62,22,C.re,C.bk);ln(252,22,309,39,C.re,1);ln(252,39,309,22,C.re,1);T('skipped',281,46,C.re,'center')}
+},
+// 3 stft
+t=>{bg();wave(36,34,270,12,C.wh,'mix');
+ const lx=36+t*262;frame(lx-6,20,16,28,C.ye);R(lx+10,46,2,2,C.ye);R(lx+12,48,2,2,C.ye);R(lx+14,50,2,2,C.ye);
+ spec(36,62,270,100,{upto:t});frame(35,61,272,102,C.nv);
+ T('high',3,62,C.lg);T('low',3,154,C.lg);
+ tag('fixed: not trained','r',6,C.ye);T('STFT 2048 / hop 441',36,8,C.wh);
+ T('1025 bins × 801 frames',160,166,C.lg,'center');
+},
+// 4 bandsplit
+t=>{bg();spec(10,30,100,120,{cw:2});frame(9,29,102,122,C.nv);
+ const NB=12,ed=[];for(let b=0;b<=NB;b++){const m=b/NB;ed.push(150-120*(Math.pow(10,m*1.2)-1)/(Math.pow(10,1.2)-1))}
+ const sh=sg(t,0,.35);
+ for(let b=0;b<=NB;b++){if(b/NB<=sh*1.05){R(10,ed[b],100,1,C.ye)}}
+ for(let b=0;b<NB;b+=2){if(b/NB<=sh)R(112,ed[b+1]-2,2,ed[b]-ed[b+1]+4,C.or)}
+ T('60 mel bands',60,18,C.ye,'center');T('overlap',126,30,C.or);
+ const gx=170,gy=36,cols=12,tw=10,th=9,pr=sg(t,.35,.95),filled=Math.floor(pr*cols*NB);
+ for(let q=0;q<filled;q++){const c=q%cols,r=NB-1-Math.floor(q/cols);R(gx+c*tw,gy+r*th,tw-2,th-2,hs(c,r)<.5?C.la:C.dk)}
+ if(pr>0&&pr<1){const q=filled,c=q%cols,r=NB-1-Math.floor(q/cols),bm=(ed[NB-1-r]+ed[NB-r])/2,u=(pr*cols*NB)%1;
+  R(lp(112,gx+c*tw,u),lp(bm,gy+r*th,u),tw-2,th-2,C.ye)}
+ frame(gx-2,gy-2,cols*tw+2,NB*th+2,C.nv);
+ T('RMSNorm + Linear → 384',230,148,C.lg,'center');T('tokens: time × band',230,22,C.wh,'center');
+ T('finer in the lows',10,158,C.lg);
+},
+// 5 roformer
+t=>{bg();const gx=40,gy=34,cols=16,rows=10,tw=12,th=10;
+ const L=Math.min(6,Math.floor(t*6)+1),u=(t*6)%1,p=t;
+ const sc=(c,r)=>{let a=0;for(let k=0;k<3;k++){const [b,v]=sp((c+k/3)/cols,1-(r+.5)/rows);a+=v-b}return a/3};
+ for(let c=0;c<cols;c++)for(let r=0;r<rows;r++){const d=sc(c,r);
+  R(gx+c*tw,gy+r*th,tw-2,th-2,hs(c+7,r+3)<p*1.25?(d>.02?C.pk:C.bl):(hs(c,r)<.5?C.la:C.dk))}
+ if(u<.5){const r=(L*3+1)%rows,fc=Math.floor(u*2*cols)%cols,fx=gx+fc*tw+4,fy=gy+r*th+3;
+  frame(gx-2,gy+r*th-2,cols*tw+2,th+2,C.ye);for(let c=0;c<cols;c++)if(c!==fc)arc(fx,gx+c*tw+4,gy+r*th-3,Math.min(16,Math.abs(c-fc)*3+4),C.ye,false);
+  R(fx-1,fy-1,4,4,C.wh);T('a) attention in TIME: each band sees its 801 frames',160,142,C.ye,'center')}
+ else{const c=(L*5+3)%cols,fr=Math.floor((u-.5)*2*rows)%rows,fx=gx+c*tw+4,fy=gy+fr*th+3;
+  frame(gx+c*tw-2,gy-2,tw+2,rows*th+2,C.bl);for(let r=0;r<rows;r++)if(r!==fr)arc(fy,gy+r*th+3,gx+c*tw+tw-1,Math.min(16,Math.abs(r-fr)*3+4),C.wh,true);
+  R(fx-1,fy-1,4,4,C.wh);T('b) attention in FREQUENCY: each frame sees its 60 bands',160,142,C.bl,'center')}
+ T('layer '+L+' / 6',40,14,C.wh);
+ const a=t*40;circ(276,52,11,C.nv);ln(276,52,276+Math.cos(a)*9,52+Math.sin(a)*9,C.ye,1);R(275,51,3,3,C.wh);T('RoPE',276,68,C.ye,'center');
+ T('no',276,86,C.lg,'center');T('convolutions',276,96,C.lg,'center');
+ T('8 heads × 64 · FF 384→1536→384 · int8',160,160,C.lg,'center');
+},
+// 6 cabezas
+t=>{bg();for(let c=0;c<6;c++)for(let r=0;r<10;r++){const [b,v]=sp(c/6,1-(r+.5)/10);R(10+c*10,40+r*10,8,8,v>b?C.pk:C.bl)}
+ T('grid',40,26,C.wh,'center');
+ const ph=(t*3)%1;arrow(72,62,116,C.pk);arrow(72,128,116,C.la);R(lp(72,110,ph),60,4,4,C.pk);R(lp(72,110,ph),126,4,4,C.la);
+ box(118,44,70,36,C.pk,C.bk);T('VOCAL head',153,52,C.pk,'center');T('MLP · GLU',153,64,C.lg,'center');
+ box(118,110,70,36,C.la,C.bk);T('CORRECTION',153,118,C.la,'center');T('MLP · GLU',153,130,C.lg,'center');
+ arrow(190,62,202,C.pk);arrow(190,128,202,C.la);
+ const up=sg(t,.2,.9);
+ spec(206,30,104,64,{upto:up,mode:(b,v)=>[0,v]});frame(205,29,106,66,C.pu);T('vocal mask',258,18,C.pk,'center');
+ spec(206,104,104,56,{upto:up,pal:PL,mode:(b,v,i,j)=>[hs(i,j)<.05?.3:0,0]});frame(205,103,106,58,C.dk);T('correction ≈ −44 dB',258,164,C.la,'center');
+},
+// 7 instrumental
+t=>{bg();const rw=(y,lab,c,k,a,u)=>{if(u<=0)return;T(lab,8,y-4,c);wave(92,y,220,a,c,k,u)};
+ rw(30,'x (mix)',C.wh,'mix',11,sg(t,0,.2));
+ if(t>.2)T('−',82,62,C.pk);rw(66,'vocals',C.pk,'voz',11,sg(t,.2,.4));
+ if(t>.4)T('+',82,98,C.la);rw(102,'correction',C.la,'corr',11,sg(t,.4,.55));
+ if(t>.55){R(8,124,304,1,C.dk);T('=',82,140,C.bl)}rw(144,'instrumental',C.bl,'inst',14,sg(t,.6,1));
+ tag('iSTFT + crossfaded sum','r',4,C.ye);
+},
+// 8 corte
+t=>{bg();const fade=1-sg(t,.55,.85),mk=t>.22&&t<.85;
+ spec(8,26,160,128,{cw:2,mode:(b,v,i,j)=>{const lk=v>.5&&hs(i,j)<.3;return [b,lk?.62*fade:0]}});frame(7,25,162,130,C.nv);
+ if(mk){const cols=80,rows=64;for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){if(i/cols>sg(t,.22,.5))continue;const [b,v]=sp(i/cols,1-(j+.5)/rows),x=8+i*2,y=26+j*2;
+   if(v>.5&&hs(i,j)<.3){R(x-1,y-1,1,1,C.ye);R(x+2,y+2,1,1,C.ye)}
+   if(b>.75&&hs(j,i)<.03){R(x,y,1,1,C.or);R(x+2,y+2,1,1,C.or);R(x+2,y,1,1,C.or);R(x,y+2,1,1,C.or)}}}
+ T('s5 instrumental',88,14,C.wh,'center');
+ const L=[[184,[34,44,54,64,74]],[204,[38,50,62,74]],[224,[44,56,68]],[244,[44,56,68]]];
+ for(let a=0;a<3;a++)for(const y0 of L[a][1])for(const y1 of L[a+1][1])ln(L[a][0],y0,L[a+1][0],y1,C.nv,3);
+ const pu=(t*4)%1;
+ for(let a=0;a<4;a++)for(const y of L[a][1]){const lit=t<.6&&Math.abs(pu*4-a)<.6;circ(L[a][0],y,2,lit?C.ye:C.la)}
+ T('excess',250,41,C.pk);T('normal',250,53,C.lg);T('deficit',250,65,C.or);
+ T('23 features → 64 → 32 → 3',246,84,C.lg,'center');
+ T('18 dB × (p − 0.1) / 0.9',246,100,C.ye,'center');T('veto: p(deficit) ≥ 0.3',246,112,C.or,'center');
+ circ(222,146,11,C.nv);ln(222,146,222+Math.cos(-0.35)*9,146+Math.sin(-0.35)*9,C.re,1);R(221,145,3,3,C.wh);
+ T('light',196,160,C.lg,'center');T('strong',244,136,C.re);T('amount',262,150,C.lg);
+ tag('in the app: cleanup strong','r',4,C.gr);
+},
+// 9 salida
+t=>{bg();box(30,92,90,58,C.or,C.br);R(30,84,36,10,C.or);T('Downloads',75,112,C.wh,'center');T('\\rapsep',75,124,C.wh,'center');
+ const f=(k,c,lab)=>{const u=ez(sg(t,k*.22,k*.22+.35)),y=lp(-30,100-k*0,u);if(u<1){box(48+k*36,y-20,26,32,c,C.wh);R(52+k*36,y-14,18,2,c);R(52+k*36,y-8,18,2,c);T('wav',61+k*36,y+2,C.bk,'center')}
+  if(u>=1)T(lab,75,76-k*12,c,'center')};
+ f(0,C.bl,'instrumental.wav');f(1,C.pk,'vocals.wav');
+ box(170,90,120,62,C.lg,C.dk);R(200,82,60,10,C.lg);const pl=1+((t*12)%1<.3?2:0);
+ circ(198,122,13+pl-2,C.bk);circ(198,122,6+pl,C.nv);circ(262,122,13+pl-2,C.bk);circ(262,122,6+pl,C.nv);R(222,104,16,8,C.bl);R(224,116,12,14,C.bk);
+ for(let k=0;k<4;k++){const u=(t*1.5+k*.25)%1;const x=215+k*12+Math.sin(u*9)*4,y=78-u*60;R(x,y,3,3,k%2?C.pk:C.bl);R(x+2,y-6,1,7,k%2?C.pk:C.bl)}
+ T('WAV float32 · 44.1 kHz',160,6,C.wh,'center');T('Normal 0.93× · Max 1.54× · cleanup +0.12×',160,18,C.lg,'center');
+},
+// 10 command line
+t=>{bg();box(10,20,300,140,C.lg,C.bk);R(10,20,300,10,C.lg);T('terminal',16,22,C.bk);
+ const typ=(s,x,y,c,a,b)=>{const u=sg(t,a,b);if(u<=0)return false;const n=Math.ceil(u*s.length);T(s.slice(0,n),x,y,c);
+  if(u<1&&(t*8)%1<.6)R(x+n*6,y,4,8,c);return u>=1};
+ const bar=(x,y,w,u,c)=>{frame(x,y,w,8,C.dk);R(x+1,y+1,Math.max(0,(w-2)*u),6,c)};
+ typ('> rapsep',18,30,C.wh,0,.06);
+ if(t>.08)T('rapsep 1.0 · all vocals · normal · cleanup strong',18,42,C.dk);
+ typ('rapsep> youtu.be/rap-song -s',18,56,C.ye,.12,.26);
+ if(t>.28){const u=sg(t,.28,.58);T('separating',30,70,C.lg);bar(104,70,120,u,C.bl);T(Math.round(u*100)+' %',230,70,C.lg)}
+ if(t>.58){const u=sg(t,.58,.68);T('cleaning up',30,82,C.lg);bar(104,82,120,u,C.gr);T(Math.round(u*100)+' %',230,82,C.lg)}
+ if(t>.70){T('done',30,96,C.gr);T('instrumental.wav',30,108,C.bl);T('vocals.wav',150,108,C.pk)}
+ if(t>.78){const u=ez(sg(t,.78,.9));T('model released · ram',30,122,C.or);bar(164,122,90,1-u*(1-1.3/5.4),C.or);T((5.4-u*4.1).toFixed(1)+' gb',258,122,C.or)}
+ typ('rapsep> q',18,140,C.ye,.92,.97);
+ tag('rapsep tui = full-screen app','r',4,C.la);
+}
+];
+
+let sc=0,el=0,last=performance.now();
+const red=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let playing=!red;
+const $=id=>document.getElementById(id);
+const steps=$('steps');
+steps.innerHTML=S.map((s,i)=>'<button data-i="'+i+'" aria-pressed="false">'+(i+1)+'. '+s.t+'</button>').join('');
+function sync(){const s=S[sc];$('cn').textContent=(sc+1)+' / '+N;$('ct').textContent=s.t;const cs=$('cs');cs.className='tag '+s.s[0];cs.textContent=s.s[1];
+ $('cx').textContent=s.x;$('cl').innerHTML=s.l.map(v=>'<li></li>').join('');[...$('cl').children].forEach((li,i)=>li.textContent=s.l[i]);
+ [...steps.children].forEach((b,i)=>b.setAttribute('aria-pressed',i===sc?'true':'false'));$('play').textContent=playing?'Pause':'Play'}
+function go(i){sc=(i+N)%N;el=red&&!playing?DUR*.85:0;sync()}
+steps.addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(+b.dataset.i)});
+$('prev').onclick=()=>go(sc-1);$('next').onclick=()=>go(sc+1);
+$('play').onclick=()=>{playing=!playing;sync()};
+document.addEventListener('keydown',e=>{if(e.target.closest&&e.target.closest('input,textarea'))return;
+ if(e.key==='ArrowRight')go(sc+1);else if(e.key==='ArrowLeft')go(sc-1);else if(e.key===' '&&e.target===document.body){e.preventDefault();playing=!playing;sync()}});
+function draw(){const t=el/DUR;try{scenes[sc](t)}catch(err){R(0,0,W,H,C.bk);T('error: '+err.message,4,4,C.re)}
+ R(0,H-3,W,3,C.nv);R(0,H-3,W*t,3,C.re);T((sc+1)+'/'+N+' '+S[sc].t.toUpperCase(),4,H-14,C.dk)}
+function loop(now){const dt=Math.min(100,now-last);last=now;if(playing){el+=dt;if(el>=DUR){el=0;sc=(sc+1)%N;sync()}}draw();requestAnimationFrame(loop)}
+if(red)el=DUR*.85;
+window.__ver=(i,t)=>{sc=i;el=t*DUR;playing=false;sync()};
+sync();
+(document.fonts&&document.fonts.load?document.fonts.load('24px Silkscreen'):Promise.resolve()).catch(()=>{}).then(()=>requestAnimationFrame(loop));
+}
+</script>
+</body>
+</html>

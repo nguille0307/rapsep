@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# weights (Hugging Face, see README) and audio never go in git
+models/
+*.onnx
+*.pkl
+*.pt
+*.ckpt
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.opus
+*.webm
+.env
