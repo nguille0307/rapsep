@@ -13,13 +13,16 @@ from __future__ import annotations
 
 import os
 import shlex
-import shutil
 import sys
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from rich.console import Console  # noqa: E402
+from rich.live import Live  # noqa: E402
+from rich.text import Text  # noqa: E402
 
 from rapsep import motor  # noqa: E402
 from rapsep.nucleo import Cola, Trabajo, nuevo_trabajo  # noqa: E402
@@ -129,6 +132,15 @@ def leer_linea(linea: str, base: Ajustes) -> tuple[str | None, str | None, Ajust
 
 
 # ---------------------------------------------------------------------------------------------- salida en pantalla
+# Colores de la animación demo (docs/demo, paleta PICO-8): cada etapa con su color y su barra, como en la escena 10.
+TINTA, GRIS, LILA, AMARILLO = "#fff1e8", "#c2c3c7", "#83769c", "#ffec27"
+AZUL, VERDE, ROSA, NARANJA, ROJO, DURAZNO, PISTA = ("#29adff", "#00e436", "#ff77a8", "#ffa300", "#ff004d", "#ffccaa",
+                                                    "#1d2b53")
+CON = Console(highlight=False, soft_wrap=True)       # sin terminal (redirigido) rich imprime texto plano
+COLOR_ETAPA = {"downloading": DURAZNO, "separating": AZUL, "cleaning": VERDE}
+GIRO = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+
 def mmss(s: float) -> str:
     s = max(0, int(round(s)))
     return f"{s // 60}:{s % 60:02d}"
@@ -139,9 +151,10 @@ ESTADOS = {"queued": "queued", "info": "looking up", "downloading": "downloading
 
 
 def linea_progreso(t: Trabajo, ancho: int) -> str:
+    """Una línea de texto plano (salida redirigida a un archivo o a otro programa)."""
     nombre = (t.nombre or t.fuente)[:40]
     txt = ESTADOS.get(t.estado, t.estado)
-    if t.estado in ("downloading", "separating", "cleaning"):
+    if t.estado in COLOR_ETAPA:
         n = 20
         llenos = int(round(t.frac * n))
         barra = "█" * llenos + "░" * (n - llenos)
@@ -152,59 +165,142 @@ def linea_progreso(t: Trabajo, ancho: int) -> str:
     return f"  {nombre} · {txt}"[: max(20, ancho - 1)]
 
 
+def barra(frac: float, color: str, n: int = 24) -> Text:
+    llenos = int(round(max(0.0, min(1.0, frac)) * n))
+    return Text("█" * llenos, style=color) + Text("█" * (n - llenos), style=PISTA)
+
+
+def linea_etapa(t: Trabajo, estado: str, frac: float, tic: int = 0, final: bool = False) -> Text:
+    """La línea de una etapa: barra de color si tiene avance (bajar, separar, limpiar), si no un giro."""
+    nombre = ESTADOS.get(estado, estado)
+    if estado not in COLOR_ETAPA:
+        return Text("    ") + Text(GIRO[tic % len(GIRO)] + " ", style=AMARILLO) + Text(nombre + "…", style=GRIS)
+    ln = Text("    ") + Text(f"{nombre:<13}", style=GRIS) + barra(frac, COLOR_ETAPA[estado]) + \
+        Text(f" {frac * 100:3.0f} %", style=GRIS)
+    if estado == "separating" and t.total:
+        ln += Text(f"   {t.hechos}/{t.total} chunks", style=LILA)
+        if not final and t.eta is not None:
+            ln += Text(f" · ~{mmss(t.eta)} left", style=LILA)
+    return ln
+
+
+def ram_gb() -> float | None:
+    try:
+        import psutil
+    except ImportError:
+        return None
+    m = psutil.Process().memory_info()
+    return getattr(m, "private", m.rss) / 1e9            # Windows: memoria comprometida (lo que mide el informe 36)
+
+
+def aviso(msg: str, color: str = NARANJA):
+    CON.print(Text(f"  ! {msg}", style=color))
+
+
 def separar(cola: Cola, t: Trabajo, avisos: list[str]) -> int:
-    """Encola, muestra el progreso en una línea y espera. Devuelve el código de salida (0, 1 o 130)."""
+    """Encola, muestra el avance y espera. Devuelve el código de salida (0, 1 o 130)."""
     for a in avisos:
-        print(f"  ! {a}")
+        aviso(a)
     cola.encolar(t)
-    tty = sys.stdout.isatty()
-    ultimo, clave_ant, cancelado = "", None, False
+    if CON.is_terminal:
+        _avance_color(cola, t)
+    else:
+        _avance_plano(cola, t)
+    cola.q.join()                                        # espera a que el trabajador suelte el modelo
+    nombre = t.nombre or t.fuente
+    codigo = 1
+    if t.estado == "done":
+        inst, voz = t.salida
+        CON.print(Text("    ✓ done", style=f"bold {VERDE}") +
+                  Text(f"  {mmss(t.duracion)} of audio in {mmss(t.eta or 0)}", style=LILA))
+        CON.print(Text("    instrumental  ", style=AZUL) + Text(str(inst), style=TINTA))
+        CON.print(Text("    vocals        ", style=ROSA) + Text(str(voz), style=TINTA))
+        codigo = 0
+    elif t.estado == "cancelled":
+        CON.print(Text(f"    – cancelled: {nombre}", style=NARANJA))
+        codigo = 130
+    else:
+        CON.print(Text(f"    ✗ {nombre}: {t.error}", style=ROJO))
+    if not cola.separadores:                             # el trabajador ya soltó el modelo (cola vacía)
+        gb = ram_gb()
+        CON.print(Text("    model released" + (f" · RAM {gb:.1f} GB" if gb is not None else ""), style=NARANJA))
+    return codigo
+
+
+def _avance_color(cola: Cola, t: Trabajo):
+    """Terminal: cada etapa con barra queda escrita al terminar (como en la demo); la actual se redibuja abajo."""
+    ant, frac_ant, tic, titulo, cancelado = None, 0.0, 0, False, False
+
+    def cerrar(e_nuevo: str):
+        if ant in COLOR_ETAPA and e_nuevo != ant:        # la etapa terminó: queda su barra (llena si salió bien)
+            fin = frac_ant if e_nuevo in ("cancelled", "error") else 1.0
+            CON.print(linea_etapa(t, ant, fin, final=True))
+
+    with Live(Text(""), console=CON, transient=True, refresh_per_second=12) as vivo:
+        while True:
+            try:
+                while not t.terminado:
+                    e = t.estado
+                    if not titulo and e not in ("queued", "info"):
+                        titulo = True
+                        CON.print(Text("  ▸ ", style=AMARILLO) + Text(t.nombre or t.fuente, style=f"bold {TINTA}"))
+                    cerrar(e)
+                    ant, frac_ant = e, t.frac
+                    vivo.update(linea_etapa(t, e, t.frac, tic))
+                    tic += 1
+                    time.sleep(0.1)
+                break
+            except KeyboardInterrupt:                     # Ctrl+C: cancela la canción, no cierra rapsep
+                if cancelado:
+                    raise
+                cancelado = True
+                cola.cancelar()
+                CON.print(Text("    cancelling after the current chunk… (Ctrl+C again to quit)", style=NARANJA))
+        if not titulo:
+            CON.print(Text("  ▸ ", style=AMARILLO) + Text(t.nombre or t.fuente, style=f"bold {TINTA}"))
+        cerrar(t.estado)
+
+
+def _avance_plano(cola: Cola, t: Trabajo):
+    """Redirigido: una línea por estado y cada 10 %."""
+    clave_ant, cancelado = None, False
     while True:
         try:
             while not t.terminado:
-                ancho = shutil.get_terminal_size((100, 20)).columns
-                ln = linea_progreso(t, ancho)
-                if tty:
-                    print("\r" + ln.ljust(len(ultimo)), end="", flush=True)
-                    ultimo = ln
-                elif (t.estado, int(t.frac * 10)) != clave_ant:   # redirigido: una línea por estado y cada 10 %
+                if (t.estado, int(t.frac * 10)) != clave_ant:
                     clave_ant = (t.estado, int(t.frac * 10))
-                    print(ln, flush=True)
+                    print(linea_progreso(t, 200), flush=True)
                 time.sleep(0.2)
             break
-        except KeyboardInterrupt:                         # Ctrl+C: cancela la canción, no cierra rapsep
-            if not cancelado:
-                cancelado = True
-                cola.cancelar()
-                print("\n  cancelling after the current chunk… (Ctrl+C again to quit)", flush=True)
-            else:
+        except KeyboardInterrupt:
+            if cancelado:
                 raise
-    cola.q.join()                                        # espera a que el trabajador suelte el modelo
-    if tty:
-        print("\r" + " " * len(ultimo) + "\r", end="")
-    nombre = t.nombre or t.fuente
-    if t.estado == "done":
-        inst, voz = t.salida
-        print(f"  ✓ {nombre} · {mmss(t.duracion)} of audio in {mmss(t.eta or 0)}")
-        print(f"    instrumental  {inst}")
-        print(f"    vocals        {voz}")
-        return 0
-    if t.estado == "cancelled":
-        print(f"  – cancelled: {nombre}")
-        return 130
-    print(f"  ✗ {nombre}: {t.error}")
-    return 1
+            cancelado = True
+            cola.cancelar()
+            print("  cancelling after the current chunk… (Ctrl+C again to quit)", flush=True)
+
+
+def mostrar_ayuda():
+    for i, ln in enumerate(AYUDA.splitlines()):
+        txt = Text(ln, style=f"bold {TINTA}" if i == 0 else GRIS)
+        if i:
+            txt.highlight_regex(r"(?<![\w-])(--?[A-Za-z][\w-]*|q|tui)(?![\w-])", AMARILLO)
+            txt.highlight_regex(r"\(default\)", VERDE)
+        CON.print(txt)
 
 
 def mostrar_estado(cola: Cola, aj: Ajustes):
-    print(f"  settings  {aj.texto()}")
-    print(f"  output    {motor.SALIDA}")
+    CON.print(Text("  settings  ", style=GRIS) + Text(aj.texto(), style=TINTA))
+    CON.print(Text("  output    ", style=GRIS) + Text(str(motor.SALIDA), style=TINTA))
     hechos = [t for t in cola.trabajos if t.terminado]
     if not hechos:
-        print("  no songs yet")
+        CON.print(Text("  no songs yet", style=LILA))
     for t in hechos[-10:]:
-        marca = {"done": "✓", "error": "✗", "cancelled": "–"}[t.estado]
-        print(f"  {marca} {(t.nombre or t.fuente)[:60]}" + (f"  → {t.salida[0].name}" if t.salida else ""))
+        marca, color = {"done": ("✓", VERDE), "error": ("✗", ROJO), "cancelled": ("–", NARANJA)}[t.estado]
+        ln = Text(f"  {marca} ", style=color) + Text((t.nombre or t.fuente)[:60], style=TINTA)
+        if t.salida:
+            ln += Text(f"  → {t.salida[0].name}", style=AZUL)
+        CON.print(ln)
 
 
 def abrir_carpeta():
@@ -212,53 +308,60 @@ def abrir_carpeta():
     os.startfile(motor.SALIDA)                            # noqa: S606  (Windows: abre el Explorador)
 
 
+def cabecera(aj: Ajustes):
+    """La barra de título de la demo: tinta oscura sobre gris claro, después los ajustes."""
+    ancho = min(CON.width, 78)
+    CON.print(Text(f" rapsep {VERSION}  vocals out, beat stays ".ljust(ancho), style=f"bold #000000 on {GRIS}"))
+    CON.print(Text(f" {aj.texto()}", style=GRIS) + Text("    h help · q quit", style=LILA))
+
+
 def interprete(aj: Ajustes) -> int:
     cola = Cola().iniciar()
-    print(f"rapsep {VERSION} · {aj.texto()}   (h = help, q = quit)")
+    cabecera(aj)
     codigo = 0
     while True:
         try:
-            linea = input("rapsep> ")
+            linea = CON.input(Text("rapsep> ", style=f"bold {AMARILLO}"))
         except EOFError:                                  # fin de la entrada (Ctrl+Z ⏎ o un archivo redirigido)
-            print()
+            CON.print()
             return codigo
         except KeyboardInterrupt:
-            print("\n  (type q to quit)")
+            CON.print(Text("\n  type q to quit", style=LILA))
             continue
         try:
             cmd, fuente, nuevos = leer_linea(linea, aj)
         except ErrorEntrada as e:
-            print(f"  ! {e}")
+            aviso(str(e), ROJO)
             continue
         if cmd == "salir":
             return codigo
         if cmd == "ayuda" or linea.strip() == "h":
-            print(AYUDA)
+            mostrar_ayuda()
         elif cmd == "version":
-            print(f"rapsep {VERSION}")
+            CON.print(f"rapsep {VERSION}")
         elif cmd == "estado":
             mostrar_estado(cola, aj)
         elif cmd == "cancelar":
-            print("  nothing is running")                 # en primer plano, lo que corre se cancela con Ctrl+C
+            CON.print(Text("  nothing is running", style=LILA))  # en primer plano, lo que corre se cancela con Ctrl+C
         elif cmd == "carpeta":
             abrir_carpeta()
         elif cmd == "tui":
-            print("  type q here, then run:  rapsep tui")
+            CON.print(Text("  type q here, then run:  rapsep tui", style=LILA))
         elif fuente is None:
             if nuevos != aj:
                 aj = nuevos
-                print(f"  {aj.texto()}")
+                CON.print(Text(f"  {aj.texto()}", style=LILA))
         else:
             try:
                 t, avisos = nuevo_trabajo(fuente, nuevos.modo, nuevos.solape, nuevos.formato, nuevos.rapido,
                                           nuevos.limpieza)
             except ValueError as e:
-                print(f"  ! {e}")
+                aviso(str(e), ROJO)
                 continue
             try:
                 codigo = separar(cola, t, avisos)
             except KeyboardInterrupt:
-                print("\n  bye")
+                CON.print(Text("\n  bye", style=LILA))
                 return 130
 
 
@@ -280,7 +383,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"rapsep: {e}", file=sys.stderr)
         return 2
     if cmd == "ayuda" or argv[:1] == ["h"]:
-        print(AYUDA)
+        mostrar_ayuda()
         return 0
     if cmd == "version":
         print(f"rapsep {VERSION}")
