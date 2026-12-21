@@ -111,8 +111,8 @@ What makes rap hard for a general separator, and what was done about each part:
 The common thread: most fixes moved the model along the same bleed↔full line (more vocals removed, less beat).
 The two that helped the user's ear were the s5 correction head and a cut that chooses *where* to act.
 
-## 8. Paused or pending
+## 8. Paused, pending and released
 
 - Distillation to a smaller student (4 blocks): paused by the user's choice.
-- Weights release: the files and the full metric tables come with the Hugging Face release. Because MoisesDB is
-  CC BY-NC-SA, the release terms still have to be decided.
+- Weights: on [Hugging Face](https://huggingface.co/guille0307/rapsep) since 21 December, under CC BY-NC-SA 4.0
+  because MoisesDB is CC BY-NC-SA. Final per-mode metrics: [3-quality-experiments.md](3-quality-experiments.md) §7.

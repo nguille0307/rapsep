@@ -78,12 +78,14 @@ What was built, tried and dropped, and why:
 
 - [Model and data](docs/1-model-and-data.md): base model, datasets, training sessions, how the winner was picked.
 - [App and CPU](docs/2-app-and-cpu.md): the inference engine, speed and RAM work, the app and the command line.
-- [Quality experiments](docs/3-quality-experiments.md): everything tried without retraining, and the Cleanup detector.
+- [Quality experiments](docs/3-quality-experiments.md): everything tried without retraining, the Cleanup detector,
+  and the final bleedless/fullness of every mode.
 
 ## Status
 
-Private, work in progress. Tested only on Windows 11 with Python 3.12. No license yet: weights and code terms come
-with the public release (the training data includes non-commercial datasets, see the model doc).
+Work in progress, tested only on Windows 11 with Python 3.12. The weights are released under **CC BY-NC-SA 4.0**
+(non-commercial) because the training data includes non-commercial datasets (see the model doc). No license has been
+chosen for the code yet.
 
 Built on the Mel-Band RoFormer by Kimberley Jensen (MIT) and
 [ZFTurbo's Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training).
