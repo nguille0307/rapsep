@@ -94,7 +94,24 @@ s7a anchored the trunk and still slid along the same bleed↔full line from step
 types (speech, autotune, talkbox, vocoder) and stayed on that line too (reports 33, 34). A proposal to harvest real
 rap beats from FMA with s5 (G8) was written and dry-run, then paused on 20 December.
 
-## 7. Paused or pending
+## 7. The rap problem, in brief
+
+What makes rap hard for a general separator, and what was done about each part:
+
+| Problem | What was tried | Outcome |
+|---|---|---|
+| Few rap songs with real stems (≈ 25, 1.5 h) | a mixer that crosses vocals and beats; FMA hip-hop beats; official instrumental + acapella pairs | the data behind every session |
+| Vocal chops and samples inside the beat, which belong to the instrumental | a label rule in the training mixer: an extra vocal sample is always instrumental (report 02). At inference, using the loop's repetition to refill holes or to find leaks (reports 26, 28) | repetition at inference failed: 0 of 13 refill settings passed; as a leak detector it was close to chance (in 60 s only 3–31 % of frames have no vocals to copy from) |
+| Backing vocals, doubles and ad-libs | the labeling policy as a switch (s2); stacked vocals in training (s6) | two modes: **All vocals** and **Lead only** |
+| Autotune, talkbox, vocoder | 7b-T: autotune on the vocal stems (30 % of examples); talkbox and vocoder voices added to the beat as negatives (15 %) | more bleedless only with large fullness losses; not used |
+| Vocal effects (reverb, delay, saturation) and spoken word | s7a effects; 7b-E with the EARS speech set | neither passed the rule |
+| YouTube codecs, the largest measured defect (Opus cost the base model 11.4 bleedless on three raps) | codec augmentation in training (s4, s5); the app averages the m4a and Opus streams | s5 + averaging, in the app |
+| Vocals still leaking after all that | **Cleanup**: a detector picks which cells to cut, with a veto where the beat would lose body | in the app, Strong by default |
+
+The common thread: most fixes moved the model along the same bleed↔full line (more vocals removed, less beat).
+The two that helped the user's ear were the s5 correction head and a cut that chooses *where* to act.
+
+## 8. Paused or pending
 
 - Distillation to a smaller student (4 blocks): paused by the user's choice.
 - Weights release: the files and the full metric tables come with the Hugging Face release. Because MoisesDB is

@@ -42,7 +42,39 @@ Almost all the cost is attention and matrix products inside the 6 transformer la
 | 4 s or 2 s chunks | lose 0.1–1.9 dB |
 | GQA, QAttention, SkipSimplifiedLayerNorm, FastGelu, windowed attention, batching the 60 masks, other thread counts | no gain or a different output |
 
-## 3. RAM
+## 3. Where the compute goes
+
+Profiled on 21 December with ONNX Runtime's profiler: the app model (s5, int8, Fast engine), one 8 s chunk,
+5 runs after 2 warm-ups, same session options as the app. The graph is sequential, so each node of the optimized
+graph was assigned to a block by its position. The profiler adds overhead: read the shares, not the milliseconds.
+
+```
+ block (× 6 layers each)          share of model time                    parameters
+ time transformer   attention     ████████████████████  38.1 %             5.9 M
+                    feed-forward  █████████             16.6 %             7.1 M
+ freq. transformer  attention     ███████               13.4 %             5.4 M
+                    feed-forward  █████████             16.8 %             7.1 M
+ mask heads (2 × 60 MLPs)         ████████              14.3 %           403.7 M   (≈ 92 % of the 441 MB file)
+ band split (60 linear layers)    ▏                      0.8 %             3.1 M
+```
+
+By operator: int8 matrix products 49.1 % (all the linear layers), the attention core on the time axis 27.6 %
+(softmax(QKᵀ)V over 801 frames, in fp32, for 60 bands × 8 heads), the same on the frequency axis 3.0 % (60 tokens),
+then GELU 4.4 %, RMSNorm 3.5 %, residual adds 3.1 %, RoPE 3.0 %, transposes 1.8 %, the rest under 2 % each.
+
+The whole app on a 60 s clip (Normal + Cleanup Strong, audio already decoded):
+
+```
+ ONNX model   53.5 s  ██████████████████████████████████████  87 %
+ Cleanup       6.9 s  █████                                   11 %   (4.5 s of it computing the 23 features)
+ iSTFT + STFT  0.8 s  ▌                                        1 %
+```
+
+What this points at, **not tested yet**: the time-axis attention is the single largest item; the two heads hold
+almost all the weights (file size, load time, RAM) but only 14 % of the time; the linear layers are already int8.
+Windowed attention, GQA and shorter chunks were already tried and dropped (table above).
+
+## 4. RAM
 
 ONNX Runtime keeps its memory arena after a run, and the app kept the model loaded. After one song the app sat at
 5.4 GB doing nothing (report 36). Two changes, measured on the same 60 s song in separate processes:
@@ -59,7 +91,7 @@ ONNX Runtime keeps its memory arena after a run, and the app kept the model load
 
 Both can be switched off with `RAPSEP_ENCOGER=0` and `RAPSEP_SOLTAR=0`.
 
-## 4. The app
+## 5. The app
 
 ```
  dec 06  C++ TUI (FTXUI)          ─► kept as a fallback; compiler removed to free disk
@@ -89,7 +121,7 @@ them by cross-correlation and averaging cancels part of that damage, and the use
                        motor.py (decode, chunks, ONNX)  ·  corte.py (Cleanup)
 ```
 
-## 5. Files
+## 6. Files
 
 | File | Role |
 |---|---|
@@ -98,7 +130,7 @@ them by cross-correlation and averaging cancels part of that damage, and the use
 | `rapsep/nucleo.py` | queue, worker, job states, model release |
 | `rapsep/motor.py` | decoding, YouTube download, chunking, ONNX session |
 | `rapsep/espectro.py` | STFT / iSTFT in the layout the model expects |
-| `rapsep/corte.py` | Cleanup: 23 features per cell, scikit-learn MLP, attenuation |
+| `rapsep/corte.py` | Cleanup: 23 features per cell, a small MLP (plain arrays in `.npz`, no pickle), attenuation |
 | `tests/test_cli.py` | parser, commands, queue release (no weights needed) |
 
 Code comments are in Spanish (the working language of the project); the interface and these docs are in English.

@@ -17,7 +17,6 @@ rasgos (guardado junto al detector), mismas operaciones; solo se predice por blo
 from __future__ import annotations
 
 import os
-import pickle
 from pathlib import Path
 
 import numpy as np
@@ -26,8 +25,8 @@ SR, NFFT, HOP, NMEL = 44100, 4096, 1024, 512
 _RAIZ, _DATOS = Path(__file__).resolve().parents[1], Path.home() / "rapsep-data"
 # Detectores: RAPSEP_CORTE, o models/ junto al código (README → Weights), o la carpeta de datos de desarrollo
 DETECTORES = Path(os.environ["RAPSEP_CORTE"]) if os.environ.get("RAPSEP_CORTE") else \
-    next((r for r in (_RAIZ / "models", _DATOS / "models" / "corte") if (r / "detector_prom.pkl").exists()),
-         _RAIZ / "models")
+    next((r for r in (_RAIZ / "models", _DATOS / "models" / "corte")
+          if (r / "detector_prom.npz").exists() or (r / "detector_prom.pkl").exists()), _RAIZ / "models")
 INTENSIDADES = {          # operador, τ, dB, mapeo a bins
     "alto": ("abs_suave", 0.1, 18.0, "puro"),
     "suave": ("abs", 0.4, 12.0, "mel"),
@@ -64,15 +63,44 @@ def _db(m):
     return 20 * torch.log10(m.clamp(min=1e-10))
 
 
+def _hay(nombre: str) -> bool:
+    return (DETECTORES / f"detector_{nombre}.npz").exists() or (DETECTORES / f"detector_{nombre}.pkl").exists()
+
+
 def detector(nombre: str) -> dict:
+    """detector_<nombre>.npz (solo arreglos: escalador + MLP 23→64→32→3, sin pickle) o, si no está, el .pkl de sklearn."""
     if nombre not in _cache:
-        with open(DETECTORES / f"detector_{nombre}.pkl", "rb") as f:
-            _cache[nombre] = pickle.load(f)
+        npz = DETECTORES / f"detector_{nombre}.npz"
+        if npz.exists():
+            with np.load(npz, allow_pickle=False) as z:
+                _cache[nombre] = {k: z[k] for k in z.files} | {"rasgos": [str(k) for k in z["rasgos"]]}
+        else:
+            import pickle
+            with open(DETECTORES / f"detector_{nombre}.pkl", "rb") as f:
+                _cache[nombre] = pickle.load(f)
     return _cache[nombre]
 
 
+def _proba(det: dict, M: np.ndarray) -> np.ndarray:
+    """predict_proba del MLP. Con el .npz repite las mismas operaciones que sklearn (StandardScaler + MLP relu/softmax)."""
+    if "mlp" in det:
+        return det["mlp"].predict_proba(det["sc"].transform(M))
+    h = M.copy()
+    h -= det["media"]
+    h /= det["escala"]
+    for i in range(3):
+        h = h @ det[f"W{i}"]
+        h += det[f"b{i}"]
+        if i < 2:
+            np.maximum(h, 0, out=h)
+    h = h - h.max(axis=1)[:, None]
+    np.exp(h, out=h)
+    h /= h.sum(axis=1)[:, None]
+    return h
+
+
 def disponible() -> bool:
-    return (DETECTORES / "detector_prom.pkl").exists()
+    return _hay("prom")
 
 
 def rasgos(x: np.ndarray, v: np.ndarray, c: np.ndarray) -> tuple[dict, object]:
@@ -128,7 +156,7 @@ def probabilidades(r: dict, det: dict, bloque: int = 1500) -> tuple[np.ndarray, 
         sl = slice(t0, min(T, t0 + bloque))
         M = np.stack([r[k][..., sl].contiguous().flatten().numpy() for k in det["rasgos"]], 1)
         M = np.nan_to_num(M, nan=0.0, posinf=0.0, neginf=-100.0).astype(np.float32)
-        p = det["mlp"].predict_proba(det["sc"].transform(M))
+        p = _proba(det, M)
         n = (sl.stop - sl.start)
         exc[..., sl] = p[:, 1].reshape(forma[:-1] + (n,))
         dfc[..., sl] = p[:, 2].reshape(forma[:-1] + (n,))
@@ -158,7 +186,7 @@ def cortar(x: np.ndarray, voz: np.ndarray, inst: np.ndarray, intensidad: str = "
            progreso=None) -> np.ndarray:
     """Instrumental de la s5 → instrumental con el corte. `fuente`: "prom" (links) o "wav" (archivos)."""
     op, tau, a, modo = INTENSIDADES[intensidad]
-    det = detector(fuente if (DETECTORES / f"detector_{fuente}.pkl").exists() else "prom")
+    det = detector(fuente if _hay(fuente) else "prom")
     c = inst - (x - voz)
     if progreso:
         progreso(0.1)

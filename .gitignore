@@ -6,6 +6,7 @@ __pycache__/
 models/
 *.onnx
 *.pkl
+*.npz
 *.pt
 *.ckpt
 *.wav

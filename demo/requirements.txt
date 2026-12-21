@@ -1,0 +1,3 @@
+# On top of ../requirements.txt
+gradio==6.34.0
+huggingface_hub==2.5.0

@@ -20,8 +20,8 @@ Removes the vocals from a song and keeps the beat, on your CPU. Tuned for rap an
    .venv\Scripts\python -m pip install -r requirements.txt
    ```
 
-2. Weights: download them from **Hugging Face** *(link coming soon)* and put the files in a `models` folder next to
-   this README:
+2. Weights: download them from **[Hugging Face](https://huggingface.co/guille0307/rapsep)** and put the files in a
+   `models` folder next to this README:
 
    ```
    models/
@@ -29,7 +29,7 @@ Removes the vocals from a song and keeps the beat, on your CPU. Tuned for rap an
      sin_voz_int8_8s.onnx                   All vocals, Classic
      con_coros_rapido_qkv_int8_8s.onnx      Lead only, Fast
      con_coros_int8_8s.onnx                 Lead only, Classic
-     detector_prom.pkl, detector_wav.pkl    Cleanup
+     detector_prom.npz, detector_wav.npz    Cleanup
    ```
 
    Another folder works too: set `RAPSEP_MODELOS` (models) and `RAPSEP_CORTE` (detectors).
@@ -54,6 +54,19 @@ rapsep tui                      full-screen app (player, A/B between tracks)
 | `-h` `q` `-st` `-x` `-O` | help, quit, status, cancel, open the output folder |
 
 The model stays loaded while songs are queued and is released when the queue is empty (RAM goes back to about 1.3 GB).
+
+## Web demo
+
+A small browser page with the same engine (a link or a file in, two WAVs out):
+
+```powershell
+.venv\Scripts\python -m pip install -r demo\requirements.txt
+.venv\Scripts\python demo\app.py
+```
+
+It downloads the weights from Hugging Face by itself if `models` is empty. To try it without installing anything,
+open [demo/colab.ipynb in Google Colab](https://colab.research.google.com/github/nguille0307/rapsep/blob/main/demo/colab.ipynb)
+(free CPU, slower).
 
 ## How it works
 
