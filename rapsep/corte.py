@@ -17,6 +17,7 @@ rasgos (guardado junto al detector), mismas operaciones; solo se predice por blo
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +35,27 @@ INTENSIDADES = {          # operador, τ, dB, mapeo a bins
 VETO = 0.3
 GAMMA = 1.0               # no se usa sin pasadas extra; se deja por fidelidad con piloto.py
 _cache: dict = {}
+# Tiempo del corte / duración de la canción (informe 40: 7.5 s por minuto de rap, Normal), para la ETA.
+RTF_CORTE = 0.13
+# Informe 40 (O1): la primera llamada a librosa.pyin de cada proceso tarda 4–10 s más, y casi todo son imports
+# (librosa.core.pitch, librosa.sequence, scipy.stats). precalentar() los hace en un hilo mientras separa el modelo
+# (ORT usa 11 hilos y suelta el GIL). No calcula nada: la salida no cambia. RAPSEP_PRECALENTAR=0 lo apaga.
+PRECALENTAR = os.environ.get("RAPSEP_PRECALENTAR", "1") != "0"
+_hilo_imports: threading.Thread | None = None
+
+
+def _importar():
+    import librosa.core.pitch  # noqa: F401
+    import librosa.sequence  # noqa: F401
+
+
+def precalentar() -> threading.Thread | None:
+    """Arranca (una sola vez por proceso) el hilo que importa lo que usa pyin. Devuelve el hilo, o None si está apagado."""
+    global _hilo_imports
+    if PRECALENTAR and _hilo_imports is None:
+        _hilo_imports = threading.Thread(target=_importar, name="rapsep-precalentar", daemon=True)
+        _hilo_imports.start()
+    return _hilo_imports
 
 
 def _mel():

@@ -99,3 +99,16 @@ def test_cola_suelta_el_modelo_al_vaciarse(monkeypatch, tmp_path):
         cola.encolar(nucleo.nuevo_trabajo(str(f))[0])
     cola.q.join()
     assert len(hechos) == 3 and cola.separadores == {} and not cola.ocupada()
+
+
+def test_precalentar_una_vez_y_se_puede_apagar(monkeypatch):
+    """Informe 40 O1: un solo hilo de imports por proceso; RAPSEP_PRECALENTAR=0 lo apaga."""
+    from rapsep import corte
+    monkeypatch.setattr(corte, "_hilo_imports", None)
+    monkeypatch.setattr(corte, "PRECALENTAR", False)
+    assert corte.precalentar() is None
+    monkeypatch.setattr(corte, "PRECALENTAR", True)
+    h = corte.precalentar()
+    assert h is not None and corte.precalentar() is h
+    h.join(120)
+    assert not h.is_alive()

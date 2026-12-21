@@ -173,26 +173,33 @@ class Cola:
                 self.separadores.clear()             # un solo modelo en RAM a la vez
                 gc.collect()
                 self.separadores[clave] = motor.Separador(t.modo, rapido=t.rapido)
+            sep = self.separadores[clave]
+            limpiar = t.limpieza != "off" and sep.correccion and corte.disponible()
+            if limpiar:
+                corte.precalentar()                                        # informe 40 O1: imports de pyin, en paralelo
+            # Informe 40 O3: la ETA suma el corte (≈ 0.13× la duración), que antes no contaba.
+            resto_corte = corte.RTF_CORTE * t.duracion if limpiar else 0.0
             rtf = (motor.RTF_RAPIDO if t.rapido else motor.RTF)[t.solape]
-            t.estado, t.t0, t.eta = "separating", time.monotonic(), rtf * t.duracion
+            t.estado, t.t0, t.eta = "separating", time.monotonic(), rtf * t.duracion + resto_corte
             self._avisar(t, True)
 
             def avance(h, n):
                 t.hechos, t.total, t.frac = h, n, h / n
-                t.eta = (time.monotonic() - t.t0) / h * (n - h)
+                t.eta = (time.monotonic() - t.t0) / h * (n - h) + resto_corte
                 self._avisar(t)
-            sep = self.separadores[clave]
             r = sep.separar(x, t.solape, avance, self.cancelar_evt, con_inst=True)
             if r is None:
                 t.estado = "cancelled"
                 return
             voz, inst = r
-            if t.limpieza != "off" and sep.correccion and corte.disponible():
-                t.estado, t.frac = "cleaning", 0.0                         # informe 30: corte de voz colada
+            if limpiar:
+                t.estado, t.frac, t.eta = "cleaning", 0.0, resto_corte     # informe 30: corte de voz colada
                 self._avisar(t, True)
+                t1 = time.monotonic()
 
                 def limpiando(f):
                     t.frac = f
+                    t.eta = (time.monotonic() - t1) / f * (1 - f) if f > 0 else resto_corte
                     self._avisar(t)
                 inst = corte.cortar(x, voz, inst, t.limpieza, "prom" if motor.es_link(t.fuente) else "wav", limpiando)
             t.estado = "saving"

@@ -70,6 +70,13 @@ The whole app on a 60 s clip (Normal + Cleanup Strong, audio already decoded):
  iSTFT + STFT  0.8 s  ▌                                        1 %
 ```
 
+Two small fixes around the Cleanup (report 40), both with identical output:
+
+- The first `librosa.pyin` call of a process spends most of its time importing (`librosa.core.pitch`,
+  `librosa.sequence`, `scipy.stats`). The app now imports them in a background thread while the model runs.
+  One song per new process, as `rapsep <file>` does: 68.9 s → 65.9 s (mean of 2). `RAPSEP_PRECALENTAR=0` turns it off.
+- The first time estimate now includes the Cleanup (≈ 0.13 × the song length); before, it left it out.
+
 What this points at, **not tested yet**: the time-axis attention is the single largest item; the two heads hold
 almost all the weights (file size, load time, RAM) but only 14 % of the time; the linear layers are already int8.
 Windowed attention, GQA and shorter chunks were already tried and dropped (table above).

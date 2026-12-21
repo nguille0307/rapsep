@@ -84,9 +84,11 @@ def separar(link, archivo, modo_txt, limpieza_txt, inicio, progress=gr.Progress(
         raise gr.Error("The audio is shorter than one second.")
     modo = "all" if modo_txt.startswith("All") else "lead"
     sep = separador(modo)
+    limpieza = {"Strong": "alto", "Light": "suave"}.get(limpieza_txt)
+    if limpieza and sep.correccion:
+        corte.precalentar()                  # pyin's imports load while the model runs (rapsep/corte.py)
     progress(0, desc="Separating")
     voz, inst = sep.separar(x, 2, lambda h, n: progress(h / n * 0.85, desc="Separating"), con_inst=True)
-    limpieza = {"Strong": "alto", "Light": "suave"}.get(limpieza_txt)
     if limpieza and sep.correccion:
         progress(0.85, desc="Cleanup")
         inst = corte.cortar(x, voz, inst, limpieza, fuente)
