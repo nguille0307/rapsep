@@ -83,9 +83,11 @@ What was built, tried and dropped, and why:
 
 ## Status
 
-Work in progress, tested only on Windows 11 with Python 3.12. The weights are released under **CC BY-NC-SA 4.0**
-(non-commercial) because the training data includes non-commercial datasets (see the model doc). No license has been
-chosen for the code yet.
+Work in progress, tested only on Windows 11 with Python 3.12.
+
+- **Code:** [Apache License 2.0](LICENSE).
+- **Weights:** [CC BY-NC-SA 4.0](https://huggingface.co/guille0307/rapsep) (non-commercial), because the training
+  data includes non-commercial datasets (see the model doc).
 
 Built on the Mel-Band RoFormer by Kimberley Jensen (MIT) and
 [ZFTurbo's Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training).

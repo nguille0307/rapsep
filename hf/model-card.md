@@ -78,6 +78,7 @@ private research only. No audio is distributed here.
 
 Because the training data includes non-commercial, share-alike material, these weights are released under
 **CC BY-NC-SA 4.0**: non-commercial use, with attribution, under the same license. The base model is MIT.
+The app's code (GitHub) is Apache 2.0; that license covers the code, not these weights.
 
 ## Limits
 
