@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -35,8 +36,10 @@ INTENSIDADES = {          # operador, τ, dB, mapeo a bins
 VETO = 0.3
 GAMMA = 1.0               # no se usa sin pasadas extra; se deja por fidelidad con piloto.py
 _cache: dict = {}
-# Tiempo del corte / duración de la canción (informe 40: 7.5 s por minuto de rap, Normal), para la ETA.
-RTF_CORTE = 0.13
+# Informe 41 §5: pyin en paralelo con las STFT y el MLP por bloques en HILOS; misma salida bit a bit, ≈ 1.8× más rápido.
+HILOS, BLOQUE = min(8, os.cpu_count() or 1), 300
+# Tiempo del corte / duración de la canción (informe 41: 4.4–5.3 s por minuto de rap), para la ETA.
+RTF_CORTE = 0.08
 # Informe 40 (O1): la primera llamada a librosa.pyin de cada proceso tarda 4–10 s más, y casi todo son imports
 # (librosa.core.pitch, librosa.sequence, scipy.stats). precalentar() los hace en un hilo mientras separa el modelo
 # (ORT usa 11 hilos y suelta el GIL). No calcula nada: la salida no cambia. RAPSEP_PRECALENTAR=0 lo apaga.
@@ -132,36 +135,47 @@ def rasgos(x: np.ndarray, v: np.ndarray, c: np.ndarray) -> tuple[dict, object]:
     MEL, _ = _mel()
     melmag = lambda S: MEL @ S.abs()
     i0 = x - v + c
-    S0, SX, SV = _stft(i0), _stft(x), _stft(v)
-    E = melmag(S0)
-    Edb = _db(E)
-    Edb = torch.maximum(Edb, Edb.max() - 80)                   # top_db 80 sobre todo, como la métrica
-    Vdb, Xdb = _db(melmag(SV)), _db(melmag(SX))
-    d = Edb
-    T = d.shape[-1]
-    fr = np.fft.rfftfreq(NFFT, 1 / SR)
-    W = (MEL / MEL.sum(1, keepdim=True).clamp(min=1e-9)).float()
-    f0, _, pv = librosa.pyin(v.mean(0), fmin=70, fmax=500, sr=SR, frame_length=NFFT, hop_length=HOP)
+    with ThreadPoolExecutor(1) as ex:                          # pyin no depende de las STFT: corre a la vez
+        tono = ex.submit(librosa.pyin, v.mean(0), fmin=70, fmax=500, sr=SR, frame_length=NFFT, hop_length=HOP)
+        Xdb, mV = _db(melmag(_stft(x))), melmag(_stft(v))      # un espectro por vez: el pico de RAM no sube
+        S0 = _stft(i0)
+        A0 = S0.abs()
+        E = MEL @ A0
+        Edb = _db(E)
+        Edb = torch.maximum(Edb, Edb.max() - 80)               # top_db 80 sobre todo, como la métrica
+        Vdb = _db(mV)
+        d = Edb
+        T = d.shape[-1]
+        suav = lambda a: torch.nn.functional.avg_pool1d(a.reshape(-1, 1, T), 21, 1, 10, count_include_pad=False).reshape(a.shape)
+        m0 = mV / (mV + E + 1e-9)
+        r = {"m0": m0, "m0_ctx": suav(m0), "dB_I": Edb, "dB_V": Vdb, "dB_X": Xdb,
+             "dB_I_ctx": suav(Edb), "dB_V_ctx": suav(Vdb),
+             "banda": (torch.arange(d.shape[1], dtype=torch.float32)[:, None] / d.shape[1]).expand_as(d),
+             "lado": (_db(melmag(_stft((i0[0] - i0[1])[None] / 2))) - Edb).expand_as(d)}
+        fr = np.fft.rfftfreq(NFFT, 1 / SR)
+        n4 = int(np.searchsorted(fr, 4600.0))                  # el peine llega a 4 kHz + medio armónico: arriba es siempre 0
+        A0 = A0[:, :n4].clone()
+        Idb = _db(A0).numpy().transpose(2, 0, 1).copy()        # (cuadro, canal, bin): cada cuadro queda contiguo
+        del A0
+        f0, _, pv = tono.result()
     f0 = np.pad(np.nan_to_num(f0[:T]), (0, max(0, T - len(f0[:T])))); pv = np.pad(np.nan_to_num(pv[:T]), (0, max(0, T - len(pv[:T]))))
-    Idb = _db(S0.abs()).numpy()
-    cerca = np.zeros(Idb.shape[1:], np.float32); contr = np.zeros(Idb.shape[1:], np.float32)
+    cerca = np.zeros((len(fr), T), np.float32); contr = np.zeros((len(fr), T), np.float32)
+    bins: dict = {}                                             # pyin cuantiza f0: los mismos valores se repiten mucho
     for tt in np.nonzero(f0 > 0)[0]:                            # peine armónico de la voz
-        h = f0[tt] * np.arange(1, int(4000 // f0[tt]) + 1)
-        m = np.abs(fr[:, None] - h[None]).min(1) <= 25
-        cerca[m, tt] = pv[tt]
-        sh = max(int(round(f0[tt] / 2 / fr[1])), 1)
-        fi = np.nonzero(m)[0]
-        lo, hi = np.clip(fi - sh, 0, len(fr) - 1), np.clip(fi + sh, 0, len(fr) - 1)
-        cm = Idb[:, fi, tt].mean(0) - 0.5 * (Idb[:, lo, tt].mean(0) + Idb[:, hi, tt].mean(0))
+        f = f0[tt]
+        if f not in bins:
+            h = f * np.arange(1, int(4000 // f) + 1)
+            fi = np.nonzero(np.abs(fr[:n4, None] - h[None]).min(1) <= 25)[0]
+            sh = max(int(round(f / 2 / fr[1])), 1)
+            bins[f] = fi, np.clip(fi - sh, 0, len(fr) - 1), np.clip(fi + sh, 0, len(fr) - 1)
+        fi, lo, hi = bins[f]
+        cerca[fi, tt] = pv[tt]
+        cm = Idb[tt][:, fi].mean(0) - 0.5 * (Idb[tt][:, lo].mean(0) + Idb[tt][:, hi].mean(0))
         contr[fi, tt] = np.maximum(cm, 0) * pv[tt]
     del Idb
-    suav = lambda a: torch.nn.functional.avg_pool1d(a.reshape(-1, 1, T), 21, 1, 10, count_include_pad=False).reshape(a.shape)
-    m0 = melmag(SV) / (melmag(SV) + E + 1e-9)
-    r = {"m0": m0, "m0_ctx": suav(m0), "dB_I": Edb, "dB_V": Vdb, "dB_X": Xdb,
-         "dB_I_ctx": suav(Edb), "dB_V_ctx": suav(Vdb),
-         "peine_cerca": (W @ torch.from_numpy(cerca)).expand_as(d), "peine_contr": (W @ torch.from_numpy(contr)).expand_as(d),
-         "banda": (torch.arange(d.shape[1], dtype=torch.float32)[:, None] / d.shape[1]).expand_as(d),
-         "lado": (_db(melmag(_stft((i0[0] - i0[1])[None] / 2))) - Edb).expand_as(d)}
+    W = (MEL / MEL.sum(1, keepdim=True).clamp(min=1e-9)).float()
+    r["peine_cerca"] = (W @ torch.from_numpy(cerca)).expand_as(d)
+    r["peine_contr"] = (W @ torch.from_numpy(contr)).expand_as(d)
     for k in ("dB_I", "dB_V", "m0"):                            # contexto ±2 bandas, ±3 cuadros
         a = r[k]
         for nombre, desp, eje in (("b+2", 2, 1), ("b-2", -2, 1), ("t+3", 3, 2), ("t-3", -3, 2)):
@@ -169,12 +183,13 @@ def rasgos(x: np.ndarray, v: np.ndarray, c: np.ndarray) -> tuple[dict, object]:
     return r, S0
 
 
-def probabilidades(r: dict, det: dict, bloque: int = 1500) -> tuple[np.ndarray, np.ndarray]:
-    """p(exceso), p(déficit) por celda, prediciendo por bloques de cuadros (misma salida que de una vez)."""
+def probabilidades(r: dict, det: dict, bloque: int = BLOQUE) -> tuple[np.ndarray, np.ndarray]:
+    """p(exceso), p(déficit) por celda, prediciendo por bloques de cuadros en hilos (misma salida que de una vez)."""
     forma = tuple(r["m0"].shape)
     T = forma[-1]
     exc, dfc = np.empty(forma, np.float32), np.empty(forma, np.float32)
-    for t0 in range(0, T, bloque):
+
+    def uno(t0):
         sl = slice(t0, min(T, t0 + bloque))
         M = np.stack([r[k][..., sl].contiguous().flatten().numpy() for k in det["rasgos"]], 1)
         M = np.nan_to_num(M, nan=0.0, posinf=0.0, neginf=-100.0).astype(np.float32)
@@ -182,6 +197,9 @@ def probabilidades(r: dict, det: dict, bloque: int = 1500) -> tuple[np.ndarray, 
         n = (sl.stop - sl.start)
         exc[..., sl] = p[:, 1].reshape(forma[:-1] + (n,))
         dfc[..., sl] = p[:, 2].reshape(forma[:-1] + (n,))
+
+    with ThreadPoolExecutor(HILOS) as ex:
+        list(ex.map(uno, range(0, T, bloque)))
     return exc, dfc
 
 
