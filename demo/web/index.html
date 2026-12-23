@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rapsep: take the vocals out of a rap song</title>
+<meta name="description" content="Listen to a rap song with its vocals removed, or separate a short piece of your own file. It runs in your browser; nothing is uploaded.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><path fill='%231d2b53' d='M0 0h8v8H0z'/><path fill='%2329adff' d='M1 3h1v2H1zM3 1h1v6H3z'/><path fill='%23ff77a8' d='M5 2h1v4H5z'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600&family=Silkscreen&display=swap" rel="stylesheet" crossorigin="anonymous">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff1e8,#120e1c);--ink:light-dark(#1d2b53,#fff1e8);--mut:light-dark(#5f574f,#c2c3c7);--pan:light-dark(#ffe3d1,#221a33);--line:light-dark(#1d2b53,#83769c);--bad:light-dark(#b8003a,#ff77a8)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.5 "Pixelify Sans",system-ui,sans-serif}
+main,footer{max-width:860px;margin:0 auto;padding:0 20px}
+h1{font:400 clamp(28px,6vw,48px)/1.08 Silkscreen,monospace;margin:40px 0 10px}
+h2{font:400 24px/1.15 Silkscreen,monospace;margin:52px 0 8px}
+p{margin:0 0 14px;max-width:66ch}
+.mut{color:var(--mut)}small{font-size:15px;color:var(--mut);display:block;max-width:80ch}
+a{color:inherit;text-underline-offset:3px}
+.deck{border:4px solid var(--line);background:#1d2b53;margin:18px 0 10px}
+.deck canvas{display:block;width:100%;height:150px;image-rendering:pixelated;cursor:pointer}
+.keys{display:grid;grid-template-columns:1.1fr 1fr 1fr 1fr;border-top:4px solid var(--line)}
+button,.pick,select,input[type=number]{font:400 15px Silkscreen,monospace;min-height:48px;padding:0 14px;border:3px solid var(--line);background:var(--pan);color:var(--ink);cursor:pointer}
+.keys button{border:0;border-right:4px solid var(--line)}.keys button:last-child{border-right:0}
+.keys button[aria-pressed=true]{background:var(--c);color:#120e1c}
+:is(button,select,input,canvas,a):focus-visible,.pick:focus-within{outline:3px solid #ff004d;outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:16px 0}
+.row label:not(.pick){display:grid;gap:4px;font-size:16px}
+.pick{display:inline-flex;align-items:center;position:relative;overflow:hidden;max-width:100%}
+.pick input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:60px}
+#name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+input[type=number]{width:110px}
+.go{background:#29adff;color:#120e1c}
+.bar{height:24px;border:3px solid var(--line);background:var(--pan);margin:6px 0 10px}
+.bar i{display:block;height:100%;width:0;background:#29adff}.bar i.dl{background:#ffa300}
+.err{color:var(--bad)}
+[hidden]{display:none!important}
+@media(max-width:560px){.keys{grid-template-columns:1fr 1fr}.keys button{border-bottom:4px solid var(--line)}.deck canvas{height:110px}}
+footer{margin-top:56px;padding-bottom:40px}
+</style>
+</head>
+<body>
+<main>
+<h1>Take the vocals out, keep the beat</h1>
+<p>rapsep separates rap songs into instrumental and vocals. Press play and switch while it sounds.</p>
+<div id="demo"></div>
+<small>“Etxepare RAP. Linguae Vasconum Primitiae” by Imanol Epelde, <a href="https://commons.wikimedia.org/wiki/File:Etxepare._Etxepare_RAP._Linguae_Vasconum_Primitiae.ogg">from Wikimedia Commons</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. This is a 20 s excerpt, separated with the desktop app (default settings); these three clips are under the same license.</small>
+
+<h2>Try your own song</h2>
+<p>A few seconds of it are separated here, inside your browser. The file is not uploaded.</p>
+<p class="mut">You need a computer with about 2.5 GB of free memory. The first time it downloads the model (435 MB). On a recent laptop (Ryzen AI 5 340), 15 seconds of audio took 69 seconds; older computers take longer.</p>
+<p id="frame" hidden><a id="full" target="_blank" rel="noopener">Open this page in its own tab</a> first: inside this frame it can only use one processor core, which is much slower.</p>
+<div class="row">
+ <span class="pick"><span id="name">Choose a song</span><input type="file" id="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.opus" aria-label="Choose a song"></span>
+ <label>Start at second <input type="number" id="from" min="0" step="1" value="30"></label>
+ <label>Length <select id="len"><option value="0">8 s</option><option value="1">15 s</option><option value="2">22 s</option></select></label>
+ <button class="go" id="go" disabled>Separate</button>
+</div>
+<div id="work" hidden><div class="bar"><i id="fill"></i></div></div>
+<p id="msg" role="status"></p>
+<div id="mine"></div>
+<div class="row" id="save" hidden><button id="s1">Save instrumental</button><button id="s2">Save vocals</button></div>
+<p class="mut">This page uses the same model as the desktop app, without its last step (Cleanup, which lowers vocals that leak into the beat).</p>
+
+<h2>Whole songs</h2>
+<p>For full songs, <a href="https://github.com/nguille0307/rapsep">install the app from GitHub</a> (Windows, no GPU needed) or <a href="https://colab.research.google.com/github/nguille0307/rapsep/blob/main/demo/colab.ipynb">run it on Google Colab</a>. The <a href="https://huggingface.co/guille0307/rapsep">model weights are on Hugging Face</a>.</p>
+</main>
+<footer><small>Weights: CC BY-NC-SA 4.0, non-commercial use. Code: Apache 2.0. Runs on <a href="ort/LICENSE.txt">ONNX Runtime Web</a> (MIT). Use songs you have the right to use.</small></footer>
+
+<script>
+const $ = id => document.getElementById(id), SR = 44100;
+let ctx; const audio = () => ctx ??= new AudioContext({ sampleRate: SR });
+const TRACKS = [["Song", "#c2c3c7"], ["Beat", "#29adff"], ["Vocals", "#ff77a8"]];
+let playing = null;                                                // only one deck sounds at a time
+
+// Three tracks started together; switching only moves the gains, so the position never jumps.
+function deck(host, bufs) {
+  host.innerHTML = `<div class="deck"><canvas tabindex="0" role="slider" aria-label="Position" aria-valuemin="0"></canvas><div class="keys"><button>Play</button>${TRACKS.map(([n, c]) => `<button style="--c:${c}">${n}</button>`).join("")}</div></div>`;
+  const cv = host.querySelector("canvas"), g = cv.getContext("2d"), [pb, ...tb] = host.querySelectorAll("button"), dur = bufs[0].duration;
+  let on = 0, at = 0, t0 = 0, src = null, gains = [];
+  const peaks = bufs.map(b => { const d = b.getChannelData(0), n = 144, k = d.length / n | 0; return Array.from({ length: n }, (_, i) => { let m = 0; for (let j = i * k; j < (i + 1) * k; j++) m = Math.max(m, Math.abs(d[j])); return m; }); });
+  const now = () => src ? Math.min(dur, at + Math.max(0, audio().currentTime - t0)) : at;
+  function draw() {
+    const w = cv.width = 576, h = cv.height = 100, p = now() / dur;
+    g.fillStyle = "#1d2b53"; g.fillRect(0, 0, w, h);
+    peaks[on].forEach((v, i) => { const u = Math.max(1, Math.round(v * 11)); g.fillStyle = i / 144 < p ? TRACKS[on][1] : "#83769c"; for (let j = 0; j < u; j++) { g.fillRect(i * 4, 48 - j * 4, 3, 3); g.fillRect(i * 4, 52 + j * 4, 3, 3); } });
+    g.fillStyle = "#fff1e8"; g.fillRect(Math.round(p * (w - 3)), 0, 3, h);
+    cv.setAttribute("aria-valuemax", dur.toFixed(0)); cv.setAttribute("aria-valuenow", now().toFixed(0));
+    if (src) { if (now() >= dur) { stop(); at = 0; draw(); } else requestAnimationFrame(draw); }
+  }
+  function stop() { if (!src) return; at = now(); src.forEach(s => s.stop()); src = null; pb.textContent = "Play"; if (playing === stop) playing = null; }
+  async function play() {
+    playing?.(); await audio().resume(); t0 = audio().currentTime + .03; gains = [];
+    src = bufs.map((b, i) => { const s = audio().createBufferSource(), v = audio().createGain(); s.buffer = b; v.gain.value = +(i === on); s.connect(v).connect(audio().destination); s.start(t0, at); gains.push(v); return s; });
+    pb.textContent = "Pause"; playing = stop; draw();
+  }
+  function pick(i) { on = i; tb.forEach((b, j) => b.setAttribute("aria-pressed", j === i)); if (src) gains.forEach((v, j) => v.gain.setTargetAtTime(+(j === i), audio().currentTime, .008)); else draw(); }
+  function seek(t) { const r = !!src; stop(); at = Math.max(0, Math.min(dur - .05, t)); r ? play() : draw(); }
+  pb.onclick = () => src ? (stop(), draw()) : play();
+  tb.forEach((b, i) => b.onclick = () => pick(i));
+  cv.onclick = e => { const r = cv.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * dur); };
+  cv.onkeydown = e => { const d = { ArrowLeft: -2, ArrowRight: 2 }[e.key]; if (d) { e.preventDefault(); seek(now() + d); } };
+  pick(1);
+}
+const say = (t, bad) => { $("msg").textContent = t; $("msg").className = bad ? "err" : ""; };
+Promise.all(["song", "beat", "vocals"].map(async n => audio().decodeAudioData(await (await fetch(`example/${n}.mp3`)).arrayBuffer())))
+  .then(b => deck($("demo"), b)).catch(() => { $("demo").textContent = "The example could not be loaded. Reload the page to try again."; });
+
+// ---------------------------------------------------------------- your own file
+if (!crossOriginIsolated && self !== top) { $("frame").hidden = false; $("full").href = location.href; }
+let song = null, worker = null, out = null;
+$("file").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $("name").textContent = f.name; $("go").disabled = true; say("Reading the file…");
+  try { song = await audio().decodeAudioData(await f.arrayBuffer()); $("from").max = Math.max(0, Math.floor(song.duration) - 1); if (+$("from").value > $("from").max) $("from").value = 0; $("go").disabled = false; say(""); }
+  catch { song = null; say("This browser cannot read that file. Try an MP3 or a WAV.", true); }
+};
+const time = s => s < 90 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`;
+$("go").onclick = () => {
+  const from = Math.max(0, Math.min(+$("from").value || 0, song.duration - 1)), T = (8 + 7 * +$("len").value) * SR, a = Math.round(from * SR);
+  const real = Math.min(T, song.length - a);                       // shorter than the model's 8 s: silence at the end, trimmed later
+  const mix = [0, 1].map(c => { const x = new Float32Array(T); x.set(song.getChannelData(Math.min(c, song.numberOfChannels - 1)).subarray(a, a + real)); return x; });
+  $("go").disabled = $("file").disabled = true; $("save").hidden = true; $("mine").innerHTML = ""; $("work").hidden = false; $("fill").style.width = 0; $("fill").className = "dl"; say("Loading the model…");
+  worker ??= new Worker("worker.js", { type: "module" });
+  const end = () => { $("go").disabled = $("file").disabled = false; $("work").hidden = true; };
+  const fail = m => { end(); worker.terminate(); worker = null; say(`It stopped: ${m}. Close other tabs to free memory and try again, or use the app or Colab below.`, true); };
+  worker.onerror = e => fail(e.message || "the browser could not start the model");
+  worker.onmessage = ({ data: d }) => {
+    if (d.type === "download") { $("fill").style.width = Math.min(100, d.mb / 4.35) + "%"; say(`Loading the model: ${Math.round(d.mb)} of 435 MB`); }
+    if (d.type === "ready") { $("fill").className = ""; $("fill").style.width = 0; say(`Separating on ${d.threads} core${d.threads > 1 ? "s" : ""}…`); }
+    if (d.type === "progress") { $("fill").style.width = d.p * 100 + "%"; if (d.p > .04) say(`Separating, about ${time(d.left)} left`); }
+    if (d.type === "error") fail(d.message);
+    if (d.type === "done") {
+      end(); say(`Done in ${time(d.seconds)}.`);
+      const buf = ch => { const b = audio().createBuffer(2, real, SR); ch.forEach((x, c) => b.copyToChannel(x.subarray(0, real), c)); return b; };
+      out = [mix, d.beat, d.voc].map(buf); deck($("mine"), out); $("save").hidden = false; window.lastResult = out;
+    }
+  };
+  worker.postMessage({ mix });
+};
+function wav(b) {                                                   // float32 WAV, like the app
+  const n = b.length, v = new DataView(new ArrayBuffer(44 + n * 8)), s = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  s(0, "RIFF"); v.setUint32(4, 36 + n * 8, true); s(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 3, true); v.setUint16(22, 2, true);
+  v.setUint32(24, SR, true); v.setUint32(28, SR * 8, true); v.setUint16(32, 8, true); v.setUint16(34, 32, true); s(36, "data"); v.setUint32(40, n * 8, true);
+  const l = b.getChannelData(0), r = b.getChannelData(1); for (let i = 0; i < n; i++) { v.setFloat32(44 + i * 8, l[i], true); v.setFloat32(48 + i * 8, r[i], true); }
+  return new Blob([v], { type: "audio/wav" });
+}
+const save = (i, n) => { const a = document.createElement("a"); a.href = URL.createObjectURL(wav(out[i])); a.download = n; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); };
+$("s1").onclick = () => save(1, "instrumental.wav"); $("s2").onclick = () => save(2, "vocals.wav");
+</script>
+</body>
+</html>

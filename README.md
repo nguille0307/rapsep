@@ -4,6 +4,9 @@ Removes the vocals from a song and keeps the beat, on your CPU. Tuned for rap an
 
 ![rapsep: from song to instrumental](docs/demo/demo.gif)
 
+**[Try it in your browser](https://guille0307-rapsep.static.hf.space)**: hear a before/after, or separate a few seconds of your own song.
+Nothing to install, nothing uploaded.
+
 - **Local.** No GPU, no cloud. One song in about its own length on a laptop CPU (Ryzen AI 5 340, Normal quality).
 - **Rap-tuned model.** A Mel-Band RoFormer fine-tuned on rap, with a second head that corrects the instrumental.
 - **Cleanup.** A small detector attenuates vocals that leak into the beat (Strong, Light or Off).
@@ -55,9 +58,13 @@ rapsep tui                      full-screen app (player, A/B between tracks)
 
 The model stays loaded while songs are queued and is released when the queue is empty (RAM goes back to about 1.3 GB).
 
-## Web demo
+## Web demos
 
-A small browser page with the same engine (a link or a file in, two WAVs out):
+**[In your browser](https://guille0307-rapsep.static.hf.space)** (hosted on Hugging Face): a before/after player, and a box that separates
+8 to 22 seconds of your own file on your computer. It needs about 2.5 GB of free memory and downloads the model once
+(435 MB). It runs the same model as the app, without Cleanup. Source: [demo/web](demo/web).
+
+**On your machine**, for whole songs: a small page with the same engine (a link or a file in, two WAVs out):
 
 ```powershell
 .venv\Scripts\python -m pip install -r demo\requirements.txt

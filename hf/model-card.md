@@ -16,7 +16,12 @@ tags:
 # rapsep
 
 Vocal remover tuned for rap and hip-hop, exported to int8 ONNX for CPU. Weights for the
-[rapsep app](https://github.com/nguille0307/rapsep), which also has a small web demo (local or on
+[rapsep app](https://github.com/nguille0307/rapsep).
+
+**[Try it in your browser](https://guille0307-rapsep.static.hf.space)** ([Space](https://huggingface.co/spaces/guille0307/rapsep)): a before/after, and
+8 to 22 seconds of your own song separated on your computer. Nothing is uploaded.
+
+The app also has a web demo for whole songs (local or on
 [Google Colab](https://colab.research.google.com/github/nguille0307/rapsep/blob/main/demo/colab.ipynb)) that
 downloads these files by itself.
 
