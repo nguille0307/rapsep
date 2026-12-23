@@ -19,9 +19,10 @@ custom_headers:
 # rapsep demo
 
 A before/after player, and a box to separate 8 to 22 seconds of your own song inside your browser. Nothing is uploaded.
+On phones it is experimental: 8 seconds at a time.
 
-- **Engine:** the s5 int8 weights of [guille0307/rapsep](https://huggingface.co/guille0307/rapsep), split into 14 ONNX
-  files (`model/`) so they fit in WebAssembly's 4 GB, run by ONNX Runtime Web (`ort/`, MIT). The app's last step,
+- **Engine:** the s5 int8 weights of [guille0307/rapsep](https://huggingface.co/guille0307/rapsep), split into small
+  ONNX files (`model/`) that are loaded and released in turn to save memory, run by ONNX Runtime Web (`ort/`, MIT). The app's last step,
   Cleanup, is not in this page.
 - **Example clips** (`example/`): 20 s of "Etxepare RAP. Linguae Vasconum Primitiae" by Imanol Epelde
   ([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Etxepare._Etxepare_RAP._Linguae_Vasconum_Primitiae.ogg)),

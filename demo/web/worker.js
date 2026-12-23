@@ -1,11 +1,16 @@
-// rapsep in the browser: the app's s5 int8 model, split into 14 small ONNX files so it fits in WebAssembly's 4 GB.
+// rapsep in the browser: the app's s5 int8 model, split into small ONNX files. WebAssembly stops at 4 GB and phones
+// close a tab long before that, so the big part (the mask heads, 406 of 435 MB) is loaded, run and released in 21 pieces.
 // Same weights, STFT, 1 s crossfade and "mix - vocals + correction" as rapsep/motor.py. No Cleanup here.
 import * as ort from "./ort/ort.wasm.min.mjs";
 
 const SR = 44100, N = 8 * SR, HOP = 441, FFT = 2048, BINS = 1025, FR = 801, BANDS = 60, DIM = 384;
 const STEP = 7 * SR, FADE = SR;
-const ROWS_T = 12, ROWS_F = 80;                       // bands per run on the time axis, frames per run on the band axis
-const NAMES = ["in", ...Array.from({ length: 12 }, (_, i) => "t" + String(i).padStart(2, "0")), "heads"];
+let ROWS_T = 12, ROWS_F = 80;                         // bands per run on the time axis, frames per run on the band axis
+const two = i => String(i).padStart(2, "0");
+const BODY = ["in", ...Array.from({ length: 12 }, (_, i) => "t" + two(i))];
+const HEADS = [[0, 3], [3, 6], [6, 9], [9, 12], [12, 15], [15, 18], [18, 21], [21, 24], [24, 27], [27, 30], [30, 33], [33, 36],
+  [36, 39], [39, 42], [42, 45], [45, 48], [48, 51], [51, 54], [54, 56], [56, 58], [58, 60]];      // bands in h00 … h20
+const FILES = [...BODY.map(n => n + ".onnx"), ...HEADS.map((_, i) => `h${two(i)}.onnx`), "merge.bin"];
 const say = (type, more) => postMessage({ type, ...more });
 
 ort.env.wasm.wasmPaths = new URL("./ort/", import.meta.url).href;
@@ -13,31 +18,38 @@ const cores = navigator.hardwareConcurrency || 4;
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, Math.floor(cores / 2))) : 1;
 
 // ---------------------------------------------------------------- weights: downloaded once, kept in the browser cache
-let parts = null;
-async function fetchPart(name, onBytes) {
-  const url = new URL(`./model/${name}.onnx`, import.meta.url).href;
-  const cache = await caches.open("rapsep-s5-1").catch(() => null);
+const CACHE = "rapsep-s5-2", kept = {};                             // kept: only what the browser refused to cache
+let parts = null, rows = null;
+async function bytes(file, onBytes) {
+  if (kept[file]) return kept[file];
+  const url = new URL(`./model/${file}`, import.meta.url).href;
+  const cache = await caches.open(CACHE).catch(() => null);
   const hit = await cache?.match(url);
-  if (hit) { const b = new Uint8Array(await hit.arrayBuffer()); onBytes(b.length); return b; }
+  if (hit) { const b = new Uint8Array(await hit.arrayBuffer()); onBytes?.(b.length); return b; }
   const r = await fetch(url);
-  if (!r.ok) throw new Error(`could not download ${name}.onnx (HTTP ${r.status})`);
+  if (!r.ok) throw new Error(`could not download ${file} (HTTP ${r.status})`);
   const chunks = []; let size = 0;
   for (const rd = r.body.getReader(); ;) {
     const { done, value } = await rd.read();
     if (done) break;
-    chunks.push(value); size += value.length; onBytes(value.length);
+    chunks.push(value); size += value.length; onBytes?.(value.length);
   }
   const b = new Uint8Array(size); let at = 0;
   for (const c of chunks) { b.set(c, at); at += c.length; }
-  await cache?.put(url, new Response(b)).catch(() => {});          // no room: it is downloaded again next time
+  try { await cache.put(url, new Response(b)); } catch { kept[file] = b; }
   return b;
 }
+const session = b => ort.InferenceSession.create(b, { executionProviders: ["wasm"], enableMemPattern: false });
 async function load() {
   if (parts) return;
+  caches.delete("rapsep-s5-1").catch(() => {});                     // the first version of this page
   let got = 0, last = 0; const p = {};
-  for (const n of NAMES) {
-    const b = await fetchPart(n, k => { got += k; if (performance.now() - last > 100) { last = performance.now(); say("download", { mb: got / 1e6 }); } });
-    p[n] = await ort.InferenceSession.create(b, { executionProviders: ["wasm"], enableMemPattern: false });
+  for (const f of FILES) {
+    const b = await bytes(f, k => { got += k; if (performance.now() - last > 100) { last = performance.now(); say("download", { mb: got / 1e6 }); } });
+    if (f === "merge.bin") {                                        // each of the 2050 output rows adds up to two band rows, × a weight
+      const m = new Float32Array(b.buffer), R = 2 * BINS; rows = { to: {}, w: m.slice(2 * R) };
+      for (let i = 0; i < 2 * R; i++) (rows.to[m[i]] ??= []).push(i % R);
+    } else if (f[0] !== "h") p[f.slice(0, 3).replace(".", "")] = await session(b);
   }
   parts = p;
 }
@@ -95,7 +107,7 @@ const pos = (n, len) => posCache[n + "x" + len] ??= new ort.Tensor("int64", BigI
 async function model(spec, tick) {
   let x = (await parts.in.run({ x: f32(spec, [1, 2 * BINS, FR, 2]) })).y.data;           // (band, frame, dim)
   for (let l = 0; l < 12; l++) {
-    const s = parts[NAMES[l + 1]], y = new Float32Array(x.length);
+    const s = parts[BODY[l + 1]], y = new Float32Array(x.length);
     if (l % 2 === 0) for (let i = 0; i < BANDS; i += ROWS_T) {
       const n = Math.min(ROWS_T, BANDS - i), o = FR * DIM;
       y.set((await s.run({ x: f32(x.slice(i * o, (i + n) * o), [n, FR, DIM]), pos: pos(n, FR) })).y.data, i * o);
@@ -109,10 +121,20 @@ async function model(spec, tick) {
     }
     x = y;
   }
-  const z = new Float32Array(x.length);
-  for (let c = 0; c < FR; c++) for (let b = 0; b < BANDS; b++) z.set(x.subarray((b * FR + c) * DIM, (b * FR + c + 1) * DIM), (c * BANDS + b) * DIM);
-  const m = (await parts.heads.run({ x: f32(z, [1, FR, BANDS, DIM]) })).y.data; tick(2);
-  return m;
+  const R = 2 * BINS, mask = new Float32Array(2 * R * FR * 2); let row = 0;       // (vocals | correction, row, frame, re-im)
+  for (let i = 0; i < HEADS.length; i++) {
+    const [b0, b1] = HEADS[i], feed = {}, s = await session(await bytes(FILES[13 + i]));
+    for (let b = b0; b < b1; b++) feed["x" + b] = f32(x.slice(b * FR * DIM, (b + 1) * FR * DIM), [1, FR, DIM]);
+    const o = await s.run(feed), n = o.yv.dims[2] / 2;
+    [o.yv.data, o.yc.data].forEach((d, h) => {
+      for (let k = 0; k < n; k++) for (const to of rows.to[row + k] || []) {
+        const w = rows.w[to], at = (h * R + to) * FR * 2;
+        for (let c = 0; c < FR; c++) { const p = (c * n + k) * 2; mask[at + 2 * c] += d[p] * w; mask[at + 2 * c + 1] += d[p + 1] * w; }
+      }
+    });
+    row += n; await s.release(); tick(2 / HEADS.length);
+  }
+  return mask;
 }
 
 async function separate(mix) {                                      // mix: [L, R], 8 + 7k seconds
@@ -135,6 +157,7 @@ async function separate(mix) {                                      // mix: [L, 
 let queue = Promise.resolve();
 onmessage = e => { queue = queue.then(async () => {
   try {
+    if (e.data.phone) { ROWS_T = 3; ROWS_F = 40; ort.env.wasm.numThreads = Math.min(4, ort.env.wasm.numThreads); }
     await load(); say("ready", { threads: ort.env.wasm.numThreads });
     const r = await separate(e.data.mix);
     postMessage({ type: "done", ...r }, [...r.voc, ...r.beat].map(c => c.buffer));

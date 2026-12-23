@@ -51,7 +51,7 @@ footer{margin-top:56px;padding-bottom:40px}
 
 <h2>Try your own song</h2>
 <p>A few seconds of it are separated here, inside your browser. The file is not uploaded.</p>
-<p class="mut">You need a computer with about 2.5 GB of free memory. The first time it downloads the model (435 MB). On a recent laptop (Ryzen AI 5 340), 15 seconds of audio took 69 seconds; older computers take longer.</p>
+<p class="mut" id="need">You need a computer with about 1.5 GB of free memory. The first time it downloads the model (435 MB). On a recent laptop (Ryzen AI 5 340), 15 seconds of audio took 58 seconds; older computers take longer.</p>
 <p id="frame" hidden><a id="full" target="_blank" rel="noopener">Open this page in its own tab</a> first: inside this frame it can only use one processor core, which is much slower.</p>
 <div class="row">
  <span class="pick"><span id="name">Choose a song</span><input type="file" id="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.opus" aria-label="Choose a song"></span>
@@ -111,7 +111,18 @@ Promise.all(["song", "beat", "vocals"].map(async n => audio().decodeAudioData(aw
 
 // ---------------------------------------------------------------- your own file
 if (!crossOriginIsolated && self !== top) { $("frame").hidden = false; $("full").href = location.href; }
-let song = null, worker = null, out = null;
+let song = null, worker = null, out = null, awake = null;
+// Phones: 8 s only, smaller steps (worker.js), screen kept on. ?phone in the address forces this mode, to test it.
+const phone = /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) || new URLSearchParams(location.search).has("phone");
+if (phone) {
+  $("need").textContent = "On a phone this is experimental: 8 seconds at a time, probably several minutes, and some phones will not have enough memory. Use Wi-Fi: the first time it downloads the model (435 MB). Keep this page open and in front until it ends.";
+  $("len").closest("label").hidden = true;
+}
+// If the browser kills the tab for lack of memory nothing can run, so a mark is left and read on the next visit.
+const mark = v => { try { v ? localStorage.setItem("rapsep-busy", "1") : localStorage.removeItem("rapsep-busy"); } catch {} };
+try { if (localStorage.getItem("rapsep-busy")) { mark(false); say(`Last time this page closed before it finished. If you did not close it, this ${phone ? "phone" : "computer"} probably ran out of memory: close other apps and try again, or use Google Colab (link below).`, true); } } catch {}
+const stayOn = async () => { try { awake = await navigator.wakeLock?.request("screen"); } catch {} };
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && $("go").dataset.busy) stayOn(); });
 $("file").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   $("name").textContent = f.name; $("go").disabled = true; say("Reading the file…");
@@ -120,13 +131,14 @@ $("file").onchange = async e => {
 };
 const time = s => s < 90 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`;
 $("go").onclick = () => {
-  const from = Math.max(0, Math.min(+$("from").value || 0, song.duration - 1)), T = (8 + 7 * +$("len").value) * SR, a = Math.round(from * SR);
+  const from = Math.max(0, Math.min(+$("from").value || 0, song.duration - 1)), T = (8 + 7 * (phone ? 0 : +$("len").value)) * SR, a = Math.round(from * SR);
   const real = Math.min(T, song.length - a);                       // shorter than the model's 8 s: silence at the end, trimmed later
   const mix = [0, 1].map(c => { const x = new Float32Array(T); x.set(song.getChannelData(Math.min(c, song.numberOfChannels - 1)).subarray(a, a + real)); return x; });
   $("go").disabled = $("file").disabled = true; $("save").hidden = true; $("mine").innerHTML = ""; $("work").hidden = false; $("fill").style.width = 0; $("fill").className = "dl"; say("Loading the model…");
+  $("go").dataset.busy = 1; mark(true); stayOn();
   worker ??= new Worker("worker.js", { type: "module" });
-  const end = () => { $("go").disabled = $("file").disabled = false; $("work").hidden = true; };
-  const fail = m => { end(); worker.terminate(); worker = null; say(`It stopped: ${m}. Close other tabs to free memory and try again, or use the app or Colab below.`, true); };
+  const end = () => { delete $("go").dataset.busy; mark(false); awake?.release(); awake = null; $("go").disabled = $("file").disabled = false; $("work").hidden = true; };
+  const fail = m => { end(); worker.terminate(); worker = null; say(`It stopped: ${m}. Close other tabs and apps to free memory and try again, or use Google Colab (link below).`, true); };
   worker.onerror = e => fail(e.message || "the browser could not start the model");
   worker.onmessage = ({ data: d }) => {
     if (d.type === "download") { $("fill").style.width = Math.min(100, d.mb / 4.35) + "%"; say(`Loading the model: ${Math.round(d.mb)} of 435 MB`); }
@@ -139,7 +151,7 @@ $("go").onclick = () => {
       out = [mix, d.beat, d.voc].map(buf); deck($("mine"), out); $("save").hidden = false; window.lastResult = out;
     }
   };
-  worker.postMessage({ mix });
+  worker.postMessage({ mix, phone });
 };
 function wav(b) {                                                   // float32 WAV, like the app
   const n = b.length, v = new DataView(new ArrayBuffer(44 + n * 8)), s = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));

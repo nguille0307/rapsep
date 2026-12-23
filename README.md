@@ -61,8 +61,9 @@ The model stays loaded while songs are queued and is released when the queue is 
 ## Web demos
 
 **[In your browser](https://guille0307-rapsep.static.hf.space)** (hosted on Hugging Face): a before/after player, and a box that separates
-8 to 22 seconds of your own file on your computer. It needs about 2.5 GB of free memory and downloads the model once
-(435 MB). It runs the same model as the app, without Cleanup. Source: [demo/web](demo/web).
+8 to 22 seconds of your own file on your computer. It needs about 1.5 GB of free memory and downloads the model once
+(435 MB). On phones it is experimental and separates 8 seconds. It runs the same model as the app, without Cleanup.
+Source: [demo/web](demo/web).
 
 **On your machine**, for whole songs: a small page with the same engine (a link or a file in, two WAVs out):
 
