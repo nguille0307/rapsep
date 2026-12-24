@@ -59,6 +59,10 @@ ARENA = os.environ.get("RAPSEP_ARENA", "1") != "0"
 # arena se achica en el ÚLTIMO trozo de cada canción (5.38 → 1.31 GB quieta, salida idéntica). Achicarla en cada
 # trozo costaba ≈ 7 % de tiempo; solo al final, nada. RAPSEP_ENCOGER=0 vuelve a lo de antes.
 ENCOGER = os.environ.get("RAPSEP_ENCOGER", "1") != "0"
+# Informe 41 (aprobado a ciegas el 2026-12-24, 6 de 6 pares sin diferencia): la s5 se ejecuta en mosaicos (mosaico.py):
+# mismos pesos, más rápido y con menos de la mitad de la RAM. Solo All vocals + Fast. Si no se puede (falta `onnx`, otro
+# modelo), se usa el modelo entero como antes. RAPSEP_MOSAICO=0 → vuelve a lo de antes (reversible).
+USAR_MOSAICO = os.environ.get("RAPSEP_MOSAICO", "1") != "0"
 RTF_RAPIDO = {2: 0.76, 3: 1.07, 4: 1.32}   # 6 min medidos (informe 21); 3 = estimado por trozos (13/16 de Max)
 SALTO_RAPIDO_S = {2: 7, 3: 5, 4: 4}   # 3 = "Max lite" (beta, informe 21 §9.3: fullness −0.3, sin escucha)
 FUNDIDO_S = 1
@@ -177,7 +181,7 @@ def decodificar(ruta: Path) -> np.ndarray:
 class Separador:
     """Una sesión de ONNX Runtime por modelo. El largo del trozo lo dice el .onnx (como en la app C++)."""
 
-    def __init__(self, modo: str, hilos: int | None = None, rapido: bool = False):
+    def __init__(self, modo: str, hilos: int | None = None, rapido: bool = False, mosaico: bool = USAR_MOSAICO):
         import onnxruntime as ort
         import torch
         torch.set_num_threads(2)                                         # la STFT es poca cosa; los núcleos, para ORT
@@ -196,10 +200,30 @@ class Separador:
         if not (MODELOS / archivo).exists():
             falta = (ARCHIVO_S5.get(modo) or ARCHIVO_RAPIDO_QKV[modo]) if rapido else archivo
             raise FileNotFoundError(f"model not found: {MODELOS / falta}. Download the weights (README → Weights).")
-        self.sesion = ort.InferenceSession(str(MODELOS / archivo), so, providers=["CPUExecutionProvider"])
+        self.sesion = None
+        if mosaico and archivo == ARCHIVO_S5.get(modo):
+            self.sesion = self._en_mosaico(MODELOS / archivo, so.intra_op_num_threads)
+        self.mosaico = self.sesion is not None
+        if self.mosaico:
+            self.entrada, self.trozo, self.correccion = self.sesion.entrada, self.sesion.trozo, True
+        else:
+            self._entero(ort, so, archivo)
         self.run_normal, self.run_fin = ort.RunOptions(), ort.RunOptions()
         if ENCOGER and ARENA:
             self.run_fin.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
+
+    @staticmethod
+    def _en_mosaico(ruta: Path, hilos: int):
+        try:
+            from rapsep.mosaico import Mosaico
+            return Mosaico(str(ruta), hilos)
+        except Exception as e:                                           # noqa: BLE001  (se avisa y sigue el entero)
+            import warnings
+            warnings.warn(f"tiled engine not available ({type(e).__name__}: {e}); using the whole model", stacklevel=3)
+            return None
+
+    def _entero(self, ort, so, archivo: str):
+        self.sesion = ort.InferenceSession(str(MODELOS / archivo), so, providers=["CPUExecutionProvider"])
         self.entrada = self.sesion.get_inputs()[0].name
         cuadros = self.sesion.get_inputs()[0].shape[2]                   # (1, 2F, cuadros, 2), cuadros = 1 + trozo/hop
         self.trozo = (cuadros - 1) * 441

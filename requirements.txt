@@ -1,5 +1,6 @@
 # Versions tested on Windows 11, Python 3.12, CPU only.
 onnxruntime==1.32.0
+onnx==1.23.2           # splits the model for the tiled engine (without it the app runs the whole model)
 numpy==2.5.5
 torch==2.15.0          # CPU build: pip install torch --index-url https://download.pytorch.org/whl/cpu
 librosa==1.0.1

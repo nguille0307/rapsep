@@ -30,6 +30,24 @@ Machine for every number here: AMD Ryzen AI 5 340 (6 cores, 12 threads), 15 GB R
 
 Today, with model s5: Normal ≈ 0.93× the song length, Max ≈ 1.54×, Cleanup adds ≈ 0.12× (report 30).
 
+### Tiled engine (24 December, report 41)
+
+ONNX Runtime splits every operation across the 11 threads and waits for the slowest one, hundreds of times per chunk.
+Each transformer looks along a single axis, so its rows are independent. `rapsep/mosaico.py` cuts the same model into
+74 small ones (prefix, 12 transformers, 60 mask heads, suffix) and gives each thread whole pieces: 2 bands or 8 frames.
+
+| 22 s of audio, alternated runs, one process each | Time | Peak RAM |
+|---|---|---|
+| Whole model | 29.5 · 29.6 s | 4.06 GB |
+| Tiles | 22.2 · 21.8 s | 1.91 GB |
+
+- **RAM:** the 74 sessions share one arena. With one arena each, the peak was 4.9 GB, with identical output and speed.
+- **The output is not identical to the whole model:** dynamic int8 picks one scale per tensor, so each tile gets its own.
+  The instrumental differs by −38 dB on average, and tiles are slightly closer to fp32 (40.9 against 38.2 dB). In a blind
+  test the user heard no difference in 6 of 6 real pairs (nor in 2 identical control pairs).
+- **Scope:** All vocals + Fast (model s5). It needs `onnx`; without it the app warns and runs the whole model.
+  `RAPSEP_MOSAICO=0` turns it off. The times in the rest of this document are from the whole model.
+
 Almost all the cost is attention and matrix products inside the 6 transformer layers. These were tried and
 **dropped**, each measured:
 

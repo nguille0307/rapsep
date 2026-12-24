@@ -53,7 +53,7 @@ _separadores: dict = {}
 
 def separador(modo: str):
     if modo not in _separadores:
-        _separadores[modo] = motor.Separador(modo, hilos=nucleos(), rapido=True)
+        _separadores[modo] = motor.Separador(modo, hilos=nucleos(), rapido=True, mosaico=False)   # tiles: not tested with 2 cores
     return _separadores[modo]
 
 
